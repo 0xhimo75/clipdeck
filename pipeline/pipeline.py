@@ -1,0 +1,369 @@
+#!/usr/bin/env python
+"""yt-dlp -> ClipsAI -> Postiz
+
+Stage 1  download : yt-dlp fetches a video            -> downloads/<id>/video.mp4 (+ info.json)
+Stage 2  clip     : ClipsAI transcribes + finds clips -> clips/<id>/clip_NN.mp4   (+ manifest.json)
+Stage 3  post     : clips are uploaded to Postiz and created as posts (draft by default)
+
+Each stage reads what the previous one wrote, so they can be run on their own:
+
+    python pipeline.py run  <url> [options]      # all three
+    python pipeline.py download <url>
+    python pipeline.py clip  <video_id> [--vertical] [--max-clips N]
+    python pipeline.py post  <video_id> [--mode draft|schedule|now]
+    python pipeline.py channels                  # list Postiz channels + their ids
+
+Configuration comes from pipeline/.env (see .env.example) or the process environment.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DOWNLOADS = ROOT / "downloads"
+CLIPS = ROOT / "clips"
+
+
+# --------------------------------------------------------------------------- config
+def load_env(path: Path) -> None:
+    """Tiny .env loader (no extra dependency). Real environment variables win."""
+    if not path.exists():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        val = val.strip().strip('"').strip("'")
+        os.environ.setdefault(key.strip(), val)
+
+
+load_env(Path(__file__).resolve().parent / ".env")
+
+
+def env(name: str, default: str | None = None) -> str | None:
+    val = os.environ.get(name, default)
+    return val if val not in ("", None) else default
+
+
+def log(msg: str) -> None:
+    print(f"[pipeline] {msg}", flush=True)
+
+
+# --------------------------------------------------------------------------- stage 1: yt-dlp
+def stage_download(url: str, cookies_from_browser: str | None = None) -> str:
+    import yt_dlp
+
+    DOWNLOADS.mkdir(exist_ok=True)
+    opts = {
+        "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
+        "merge_output_format": "mp4",
+        "outtmpl": str(DOWNLOADS / "%(id)s" / "video.%(ext)s"),
+        "noplaylist": True,
+        "writeinfojson": True,
+        "restrictfilenames": True,
+        # YouTube needs a JS runtime for signature/n-challenges; yt-dlp defaults to deno only.
+        "js_runtimes": {"deno": {}, "node": {}},
+        "noprogress": True,  # progress bars flood non-interactive logs
+        "no_warnings": False,
+    }
+    if cookies_from_browser:
+        opts["cookiesfrombrowser"] = (cookies_from_browser,)
+
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+    vid = info["id"]
+    video = DOWNLOADS / vid / "video.mp4"
+    if not video.exists():
+        raise SystemExit(f"download finished but {video} is missing")
+    log(f"downloaded '{info.get('title')}' -> {video}")
+    return vid
+
+
+# --------------------------------------------------------------------------- stage 2: ClipsAI
+def _ensure_magic() -> None:
+    """ClipsAI imports python-magic only to sniff a file's MIME type, and libmagic does not exist on
+    Windows. Instead of installing a third-party DLL bundle (python-magic-bin), fall back to a stdlib shim."""
+    try:
+        import magic  # noqa: F401
+
+        magic.Magic(mime=True)
+        return
+    except Exception:
+        pass
+    import mimetypes
+    import types
+
+    class _Magic:
+        def __init__(self, mime: bool = False, **_kw):
+            pass
+
+        def from_file(self, path: str) -> str:
+            return mimetypes.guess_type(path)[0] or "application/octet-stream"
+
+    shim = types.ModuleType("magic")
+    shim.Magic = _Magic
+    sys.modules["magic"] = shim
+
+
+def stage_clip(
+    video_id: str,
+    max_clips: int = 3,
+    min_seconds: float = 15.0,
+    max_seconds: float = 90.0,
+    vertical: bool = False,
+    whisper_model: str = "small",
+) -> list[dict]:
+    _ensure_magic()
+    from clipsai import AudioVideoFile, ClipFinder, MediaEditor, Transcriber, VideoFile, resize
+
+    src = (DOWNLOADS / video_id / "video.mp4").resolve()
+    if not src.exists():
+        raise SystemExit(f"{src} not found - run the download stage first")
+    out_dir = CLIPS / video_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    info = {}
+    info_path = DOWNLOADS / video_id / "video.info.json"
+    if info_path.exists():
+        info = json.loads(info_path.read_text(encoding="utf-8"))
+    source_title = info.get("title", video_id)
+
+    log(f"transcribing with whisperx ({whisper_model}) ...")
+    transcriber = Transcriber(model_size=whisper_model)
+    transcription = transcriber.transcribe(audio_file_path=str(src))
+
+    log("finding clips ...")
+    found = ClipFinder().find_clips(transcription=transcription)
+    # ClipFinder returns every topic segment; keep the ones that fit a short-form window,
+    # longest-first within the window, then restore chronological order.
+    usable = [c for c in found if min_seconds <= (c.end_time - c.start_time) <= max_seconds]
+    usable.sort(key=lambda c: c.end_time - c.start_time, reverse=True)
+    chosen = sorted(usable[:max_clips], key=lambda c: c.start_time)
+    if not chosen:
+        raise SystemExit(
+            f"ClipsAI found {len(found)} segments but none between {min_seconds}s and {max_seconds}s; "
+            "widen --min-seconds/--max-seconds"
+        )
+
+    token = env("HF_TOKEN")
+    if vertical and not token:
+        raise SystemExit(
+            "--vertical needs HF_TOKEN (HuggingFace token with access to pyannote/segmentation-3.0 "
+            "and pyannote/speaker-diarization-3.1)"
+        )
+
+    editor = MediaEditor()
+    full = AudioVideoFile(str(src))
+    manifest: list[dict] = []
+    for i, clip in enumerate(chosen, 1):
+        path = out_dir / f"clip_{i:02d}.mp4"
+        log(f"clip {i}/{len(chosen)}: {clip.start_time:.1f}s-{clip.end_time:.1f}s")
+        # Re-encode (not stream-copy) so cuts are frame accurate instead of keyframe-snapped.
+        trimmed = editor.trim(
+            media_file=full,
+            start_time=clip.start_time,
+            end_time=clip.end_time,
+            trimmed_media_file_path=str(path),
+            video_codec="libx264",
+            audio_codec="aac",
+        )
+        final = path
+        if vertical:
+            crops = resize(video_file_path=str(path), pyannote_auth_token=token, aspect_ratio=(9, 16))
+            vpath = out_dir / f"clip_{i:02d}_vertical.mp4"
+            editor.resize_video(
+                original_video_file=VideoFile(str(path)),
+                resized_video_file_path=str(vpath),
+                width=crops.crop_width,
+                height=crops.crop_height,
+                segments=crops.to_dict()["segments"],
+            )
+            final = vpath
+        text = (transcription.text or "")[clip.start_char : clip.end_char].strip()
+        manifest.append(
+            {
+                "file": final.name,
+                "start": round(clip.start_time, 2),
+                "end": round(clip.end_time, 2),
+                "text": text,
+                "source_title": source_title,
+                "source_url": info.get("webpage_url", ""),
+            }
+        )
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    log(f"wrote {len(manifest)} clips + manifest -> {out_dir}")
+    return manifest
+
+
+# --------------------------------------------------------------------------- stage 3: Postiz
+class Postiz:
+    """Minimal client for Postiz's public API (https://docs.postiz.com/public-api)."""
+
+    def __init__(self, base_url: str, api_key: str):
+        import requests
+
+        self.s = requests.Session()
+        self.s.headers["Authorization"] = api_key  # raw key, no "Bearer"
+        self.base = base_url.rstrip("/") + "/public/v1"
+
+    def _check(self, r):
+        if not r.ok:
+            raise SystemExit(f"Postiz {r.request.method} {r.url} -> {r.status_code}: {r.text[:500]}")
+        return r.json()
+
+    def integrations(self) -> list[dict]:
+        return self._check(self.s.get(f"{self.base}/integrations", timeout=30))
+
+    def upload(self, path: Path) -> dict:
+        with path.open("rb") as fh:
+            return self._check(
+                self.s.post(f"{self.base}/upload", files={"file": (path.name, fh, "video/mp4")}, timeout=600)
+            )
+
+    def create_post(self, body: dict) -> dict:
+        return self._check(self.s.post(f"{self.base}/posts", json=body, timeout=60))
+
+
+def default_settings(identifier: str, title: str) -> dict:
+    """Per-channel settings Postiz validates. Override/extend via POSTIZ_SETTINGS_FILE."""
+    settings: dict = {"__type": identifier}
+    if identifier.startswith("youtube"):
+        settings.update(title=title[:100], type=env("POSTIZ_YT_VISIBILITY", "private"), tags=[])
+    return settings
+
+
+def clip_caption(item: dict, template: str) -> str:
+    snippet = re.sub(r"\s+", " ", item["text"]).strip()
+    if len(snippet) > 180:
+        snippet = snippet[:177].rsplit(" ", 1)[0] + "..."
+    return template.format(snippet=snippet, source_title=item["source_title"], source_url=item["source_url"]).strip()
+
+
+def stage_post(
+    video_id: str,
+    channel_ids: list[str],
+    mode: str = "draft",
+    start: str | None = None,
+    interval_hours: float = 24.0,
+    caption_template: str = "{snippet}",
+) -> None:
+    out_dir = CLIPS / video_id
+    manifest_path = out_dir / "manifest.json"
+    if not manifest_path.exists():
+        raise SystemExit(f"{manifest_path} not found - run the clip stage first")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    key, base = env("POSTIZ_API_KEY"), env("POSTIZ_URL", "http://localhost:4007/api")
+    if not key:
+        raise SystemExit("POSTIZ_API_KEY is not set (Postiz > Settings > Developers > Public API)")
+    client = Postiz(base, key)
+
+    channels = {c["id"]: c for c in client.integrations()}
+    wanted = channel_ids or [x for x in (env("POSTIZ_CHANNEL_IDS", "") or "").split(",") if x.strip()]
+    if not wanted:
+        raise SystemExit("no channels chosen; run `pipeline.py channels` and pass --channels or set POSTIZ_CHANNEL_IDS")
+    unknown = [c for c in wanted if c not in channels]
+    if unknown:
+        raise SystemExit(f"unknown channel id(s): {unknown}")
+    disabled = [c for c in wanted if channels[c].get("disabled")]
+    if disabled:
+        raise SystemExit(f"channel(s) disabled in Postiz: {disabled}")
+
+    overrides: dict = {}
+    sf = env("POSTIZ_SETTINGS_FILE")
+    if sf:
+        overrides = json.loads(Path(sf).read_text(encoding="utf-8"))
+
+    t0 = dt.datetime.fromisoformat(start.replace("Z", "+00:00")) if start else dt.datetime.now(dt.timezone.utc)
+    if t0.tzinfo is None:
+        t0 = t0.replace(tzinfo=dt.timezone.utc)
+
+    for i, item in enumerate(manifest):
+        clip_path = out_dir / item["file"]
+        log(f"uploading {clip_path.name} ({clip_path.stat().st_size / 1e6:.1f} MB) ...")
+        media = client.upload(clip_path)
+        caption = clip_caption(item, caption_template)
+        title = f"{item['source_title']} (clip {i + 1})"
+        when = t0 + dt.timedelta(hours=interval_hours * i) if mode == "schedule" else dt.datetime.now(dt.timezone.utc)
+
+        posts = []
+        for cid in wanted:
+            ident = channels[cid]["identifier"]
+            settings = default_settings(ident, title)
+            settings.update(overrides.get(ident, {}))
+            posts.append(
+                {
+                    "integration": {"id": cid},
+                    "value": [{"content": caption, "image": [{"id": media["id"], "path": media["path"]}]}],
+                    "settings": settings,
+                }
+            )
+        body = {
+            "type": mode,
+            "shortLink": False,
+            "date": when.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+            "tags": [],
+            "posts": posts,
+        }
+        res = client.create_post(body)
+        log(f"{mode} created for {len(wanted)} channel(s), scheduled for {body['date']}: {json.dumps(res)[:200]}")
+
+
+# --------------------------------------------------------------------------- CLI
+def main() -> None:
+    p = argparse.ArgumentParser(description="yt-dlp -> ClipsAI -> Postiz")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add_clip_args(sp):
+        sp.add_argument("--max-clips", type=int, default=3)
+        sp.add_argument("--min-seconds", type=float, default=15)
+        sp.add_argument("--max-seconds", type=float, default=90)
+        sp.add_argument("--vertical", action="store_true", help="9:16 face-tracking crop (needs HF_TOKEN)")
+        sp.add_argument("--whisper-model", default="small", help="tiny|base|small|medium|large-v2 ...")
+
+    def add_post_args(sp):
+        sp.add_argument("--channels", default="", help="comma-separated Postiz channel ids")
+        sp.add_argument("--mode", choices=["draft", "schedule", "now"], default="draft")
+        sp.add_argument("--start", help="ISO time of first scheduled post (mode=schedule), default now")
+        sp.add_argument("--interval-hours", type=float, default=24)
+        sp.add_argument("--caption", default="{snippet}", help="template: {snippet} {source_title} {source_url}")
+
+    sd = sub.add_parser("download"); sd.add_argument("url"); sd.add_argument("--cookies-from-browser")
+    sc = sub.add_parser("clip"); sc.add_argument("video_id"); add_clip_args(sc)
+    sp_ = sub.add_parser("post"); sp_.add_argument("video_id"); add_post_args(sp_)
+    sr = sub.add_parser("run"); sr.add_argument("url"); sr.add_argument("--cookies-from-browser")
+    add_clip_args(sr); add_post_args(sr)
+    sub.add_parser("channels")
+
+    a = p.parse_args()
+    split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
+
+    if a.cmd == "channels":
+        key = env("POSTIZ_API_KEY")
+        if not key:
+            raise SystemExit("POSTIZ_API_KEY is not set")
+        for c in Postiz(env("POSTIZ_URL", "http://localhost:4007/api"), key).integrations():
+            print(f"{c['id']}  {c['identifier']:<14} {c.get('name')}{'  (disabled)' if c.get('disabled') else ''}")
+        return
+
+    if a.cmd in ("download", "run"):
+        vid = stage_download(a.url, a.cookies_from_browser)
+    else:
+        vid = a.video_id
+    if a.cmd in ("clip", "run"):
+        stage_clip(vid, a.max_clips, a.min_seconds, a.max_seconds, a.vertical, a.whisper_model)
+    if a.cmd in ("post", "run"):
+        stage_post(vid, split(a.channels), a.mode, a.start, a.interval_hours, a.caption)
+    if a.cmd == "download":
+        print(vid)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline lanes prototype</title>
+<style>
+  :root{--bg:#03040a;--panel:rgba(9,13,28,.78);--line:#1a2342;--text:#e6ecff;--muted:#7a88ad;--cyan:#37e6ff;--violet:#9b6bff;--pink:#ff5fb0;}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,Segoe UI,sans-serif}
+  body{min-height:100vh;display:flex;flex-direction:column;position:relative;overflow-x:hidden}
+  #sky{position:fixed;inset:0;width:100%;height:100%;z-index:0}
+  .galaxy{position:fixed;inset:0;z-index:0;pointer-events:none;
+    background:
+      radial-gradient(ellipse 55% 40% at 18% 28%,rgba(110,80,255,.17),transparent 70%),
+      radial-gradient(ellipse 50% 45% at 84% 72%,rgba(40,140,255,.13),transparent 70%),
+      radial-gradient(ellipse 38% 30% at 62% 8%,rgba(255,90,190,.09),transparent 70%),
+      radial-gradient(ellipse 30% 26% at 30% 92%,rgba(40,230,200,.07),transparent 70%)}
+  .band{position:fixed;left:-20%;top:-10%;width:140%;height:120%;z-index:0;pointer-events:none;filter:blur(36px);
+    background:linear-gradient(118deg,transparent 34%,rgba(130,140,255,.07) 46%,rgba(255,170,230,.055) 51%,rgba(120,200,255,.05) 56%,transparent 68%);
+    animation:drift 90s ease-in-out infinite alternate}
+  @keyframes drift{from{transform:translate3d(-2%,0,0) rotate(0deg)}to{transform:translate3d(2%,1%,0) rotate(1.2deg)}}
+  header,main,footer{position:relative;z-index:1}
+  header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);background:rgba(3,4,10,.55)}
+  header b{letter-spacing:.16em;font-size:13px;text-transform:uppercase}
+  .sp{flex:1}
+  button{font:inherit;cursor:pointer;border:1px solid var(--cyan);background:rgba(55,230,255,.08);color:var(--cyan);padding:8px 16px;border-radius:10px;letter-spacing:.06em;text-transform:uppercase;font-size:11px}
+  button:hover{background:rgba(55,230,255,.18)}
+  button.sm{padding:5px 11px;font-size:10px}
+  button[disabled]{opacity:.4;cursor:default}
+  main{flex:1;padding:14px 22px;min-height:0}
+  #lanes{position:relative;display:flex;flex-direction:column;gap:12px;min-width:880px}
+  svg#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2}
+  .lane{display:flex;align-items:center;gap:18px;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:var(--panel);backdrop-filter:blur(2px)}
+  .lane.add{justify-content:center;border-style:dashed;color:var(--muted);font-size:12px;letter-spacing:.1em;text-transform:uppercase;padding:18px;background:transparent}
+  .meta{flex:0 0 200px;display:flex;flex-direction:column;gap:5px}
+  .who{display:flex;align-items:center;gap:9px}
+  .av{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:#05070d;background:var(--lc)}
+  .who b{font-size:13px;line-height:1.15}
+  .who small{display:block;color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+  .cfg{font-size:10.5px;color:var(--muted)}
+  .row{flex:1;display:flex;justify-content:space-between;align-items:center;gap:10px}
+  .node{position:relative;width:128px;padding:10px 11px 9px;border-radius:14px;background:rgba(8,12,26,.94);border:1px solid var(--line);transition:border-color .3s,box-shadow .3s}
+  .node h3{margin:0 0 2px;font-size:12px;font-weight:600}
+  .node p{margin:0;font-size:10.5px;color:var(--muted);min-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .node .tag{position:absolute;top:-8px;left:10px;font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;background:#070a16;padding:0 5px;color:var(--muted)}
+  .node .bar{margin-top:8px;height:3px;border-radius:2px;background:#16203c;overflow:hidden}
+  .node .bar i{display:block;height:100%;width:0;background:var(--c)}
+  .node .chk{position:absolute;top:7px;right:9px;font-size:11px;color:var(--c);opacity:0;transition:opacity .3s}
+  .node.working{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 0 22px -2px var(--c);animation:pulse 1.4s ease-in-out infinite}
+  .node.done{border-color:var(--c)}
+  .node.done .chk{opacity:1}
+  @keyframes pulse{50%{box-shadow:0 0 0 1px var(--c),0 0 34px 3px var(--c)}}
+  .base{fill:none;stroke:#2a3d72;stroke-width:4;stroke-linecap:round;opacity:.75}
+  .core{fill:none;stroke:#5a74c4;stroke-width:1.4;stroke-linecap:round}
+  .beam{fill:none;stroke-linecap:round;stroke-width:3;stroke-dasharray:10 90;opacity:0}
+  .halo{fill:none;stroke-linecap:round;stroke-width:9;stroke-dasharray:10 90;opacity:0;filter:blur(5px)}
+  .edge.on .beam{opacity:1;animation:flow 1.1s linear infinite}
+  .edge.on .halo{opacity:.85;animation:flow 1.1s linear infinite}
+  .edge.on .core{stroke:var(--c)}
+  .edge.done .core{stroke:var(--c);stroke-width:2}
+  @keyframes flow{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+  footer{display:flex;gap:16px;align-items:stretch;padding:0 22px 16px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 16px;min-width:110px}
+  .stat small{display:block;color:var(--muted);font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+  .stat span{font-size:21px;font-weight:600}
+  #log{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:9px 14px;font:12px/1.55 ui-monospace,Consolas,monospace;color:var(--muted);height:74px;overflow:hidden}
+  #log div:last-child{color:var(--text)}
+  .note{color:var(--muted);font-size:11px;padding:0 22px 10px;position:relative;z-index:1}
+  @media (prefers-reduced-motion:reduce){.band{animation:none}.node.working{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div class="galaxy"></div><div class="band"></div>
+<header>
+  <b>Clipdeck</b>
+  <div class="sp"></div>
+  <button id="runall">Run all lanes</button>
+</header>
+<main><div id="lanes"><svg id="wires" aria-hidden="true"></svg></div></main>
+<div class="note">Prototype. Simulated data, not connected to the engine yet.</div>
+<footer>
+  <div class="stat"><small>Clips found</small><span id="s-clips">0</span></div>
+  <div class="stat"><small>Drafts made</small><span id="s-drafts">0</span></div>
+  <div class="stat"><small>Lanes running</small><span id="s-run">0</span></div>
+  <div id="log"></div>
+</footer>
+<script>
+var LANES=[
+ {name:'Gaming Clips',  plat:'YouTube',   ini:'G', c:'#ff6b6b', cfg:'3 clips, 30-60s, private draft', k:1.0},
+ {name:'Finance Shorts',plat:'YouTube',   ini:'F', c:'#ffb454', cfg:'2 clips, 40-60s, scheduled',     k:1.25},
+ {name:'Daily Reels',   plat:'Instagram', ini:'D', c:'#ff5fb0', cfg:'3 clips, 20-45s, vertical',      k:0.9},
+ {name:'Funny Moments', plat:'TikTok',    ini:'M', c:'#48ffa8', cfg:'4 clips, 15-40s, vertical',      k:1.1}
+];
+var STEPS=[
+ {id:'src', tag:'Source',  t:'Video link',  s:'Waiting', c:'#9aa8d0'},
+ {id:'dl',  tag:'Ingest',  t:'Download',    s:'Idle',    c:'#37e6ff'},
+ {id:'clip',tag:'AI clipper', t:'Find clips',  s:'Idle',    c:'#9b6bff'},
+ {id:'post',tag:'Publisher',  t:'Queue posts', s:'Idle',    c:'#ff5fb0'},
+ {id:'ch',  tag:'Channel', t:'',            s:'Not posted', c:''}
+];
+var NS='http://www.w3.org/2000/svg', box=document.getElementById('lanes'), svg=document.getElementById('wires');
+var totals={clips:0,drafts:0,run:0};
+function mk(tag,cls){var e=document.createElementNS(NS,tag); if(cls)e.setAttribute('class',cls); return e;}
+LANES.forEach(function(L,li){
+  var d=document.createElement('div'); d.className='lane'; d.style.setProperty('--lc',L.c);
+  var nodes=STEPS.map(function(S){var c=S.id==='ch'?L.c:S.c,t=S.id==='ch'?L.plat:S.t;
+    return '<div class="node" data-id="'+S.id+'" style="--c:'+c+'"><span class="tag">'+(S.id==='ch'?L.plat:S.tag)+'</span><span class="chk">&#10003;</span><h3>'+(S.id==='ch'?L.name:t)+'</h3><p>'+S.s+'</p><div class="bar"><i></i></div></div>';}).join('');
+  d.innerHTML='<div class="meta"><div class="who"><div class="av">'+L.ini+'</div><div><b>'+L.name+'</b><small>'+L.plat+'</small></div></div><div class="cfg">'+L.cfg+'</div><div><button class="sm" data-run="'+li+'">Run lane</button></div></div><div class="row">'+nodes+'</div>';
+  box.appendChild(d); L.el=d; L.n={};
+  d.querySelectorAll('.node').forEach(function(n){L.n[n.dataset.id]={box:n,p:n.querySelector('p'),bar:n.querySelector('.bar i')};});
+  L.btn=d.querySelector('button'); L.edges=[];
+  for(var i=0;i<STEPS.length-1;i++){
+    var g=mk('g','edge'),c=(i===3?L.c:STEPS[i+1].c); g.style.setProperty('--c',c);
+    var ps=['base','core','halo','beam'].map(function(k){var p=mk('path',k); p.setAttribute('pathLength','100'); if(k==='halo'||k==='beam')p.setAttribute('stroke',c); g.appendChild(p); return p;});
+    svg.appendChild(g); L.edges.push({g:g,ps:ps,a:STEPS[i].id,b:STEPS[i+1].id});
+  }
+});
+var add=document.createElement('div'); add.className='lane add'; add.textContent='+ Add channel lane'; box.appendChild(add);
+function layout(){
+  var R=box.getBoundingClientRect();
+  LANES.forEach(function(L){L.edges.forEach(function(e){
+    var A=L.n[e.a].box.getBoundingClientRect(),B=L.n[e.b].box.getBoundingClientRect();
+    var x1=A.right-R.left,y1=A.top+A.height/2-R.top,x2=B.left-R.left,y2=B.top+B.height/2-R.top,dx=(x2-x1)*.5;
+    var d='M'+x1+' '+y1+' C'+(x1+dx)+' '+y1+' '+(x2-dx)+' '+y2+' '+x2+' '+y2;
+    e.ps.forEach(function(p){p.setAttribute('d',d);});
+  });});
+}
+window.addEventListener('resize',layout); layout();
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+var logEl=document.getElementById('log');
+function log(t){var d=document.createElement('div'); d.textContent=new Date().toLocaleTimeString([], {hour12:false})+'  '+t; logEl.appendChild(d); while(logEl.children.length>3)logEl.removeChild(logEl.firstChild);}
+function setN(L,id,state,text){var n=L.n[id]; n.box.classList.remove('working','done'); if(state)n.box.classList.add(state); if(text!=null)n.p.textContent=text;}
+function setE(L,i,state){var g=L.edges[i].g; g.classList.remove('on','done'); if(state)g.classList.add(state);}
+async function prog(L,id,ms){var b=L.n[id].bar,t0=Date.now(); while(Date.now()-t0<ms){b.style.width=Math.min(100,(Date.now()-t0)/ms*100)+'%'; await sleep(40);} b.style.width='100%';}
+function stat(){document.getElementById('s-clips').textContent=totals.clips; document.getElementById('s-drafts').textContent=totals.drafts; document.getElementById('s-run').textContent=totals.run;}
+function reset(L){STEPS.forEach(function(S){setN(L,S.id,null,S.s); L.n[S.id].bar.style.width='0';}); L.edges.forEach(function(e,i){setE(L,i,null);});}
+async function runLane(L){
+  if(L.busy)return; L.busy=true; L.btn.disabled=true; totals.run++; stat(); reset(L); var k=L.k, tag=L.name+': ';
+  setN(L,'src','done','Link received'); log(tag+'link received'); setE(L,0,'on'); await sleep(800*k); setE(L,0,'done');
+  setN(L,'dl','working','Downloading'); log(tag+'downloading'); await prog(L,'dl',2200*k); setN(L,'dl','done','video.mp4 ready');
+  setE(L,1,'on'); await sleep(800*k); setE(L,1,'done');
+  setN(L,'clip','working','Transcribing'); await prog(L,'clip',1500*k); L.n.clip.p.textContent='Finding topics'; L.n.clip.bar.style.width='0'; await prog(L,'clip',1200*k);
+  var n=parseInt(L.cfg)||3; totals.clips+=n; stat(); setN(L,'clip','done',n+' clips cut'); log(tag+n+' clips cut');
+  setE(L,2,'on'); await sleep(800*k); setE(L,2,'done');
+  setN(L,'post','working','Uploading'); await prog(L,'post',1600*k); setN(L,'post','done',n+' queued');
+  setE(L,3,'on'); await sleep(1000*k); setE(L,3,'done'); setN(L,'ch','done','Draft saved'); totals.drafts+=n; stat(); log(tag+'draft saved on '+L.plat);
+  totals.run--; stat(); L.busy=false; L.btn.disabled=false; L.btn.textContent='Run again';
+}
+box.addEventListener('click',function(e){var i=e.target.getAttribute&&e.target.getAttribute('data-run'); if(i!==null&&i!==undefined)runLane(LANES[+i]);});
+document.getElementById('runall').addEventListener('click',function(){LANES.forEach(function(L,i){setTimeout(function(){runLane(L);},i*500);});});
+log('Ready: '+LANES.length+' lanes');
+
+var cv=document.getElementById('sky'),cx=cv.getContext('2d'),stars=[],reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function sizeSky(){cv.width=innerWidth; cv.height=innerHeight; stars=[]; var n=Math.round(innerWidth*innerHeight/5200);
+  for(var i=0;i<n;i++)stars.push({x:Math.random()*cv.width,y:Math.random()*cv.height,r:Math.random()*1.15+.2,a:Math.random()*.6+.15,s:Math.random()*.02+.004,p:Math.random()*6.28,t:Math.random()<.14?[190,200,255]:(Math.random()<.1?[255,215,190]:[255,255,255])});}
+function drawSky(t){cx.clearRect(0,0,cv.width,cv.height);
+  stars.forEach(function(s){var a=reduce?s.a:s.a*(.65+.35*Math.sin(t*s.s+s.p)); cx.fillStyle='rgba('+s.t[0]+','+s.t[1]+','+s.t[2]+','+a+')'; cx.beginPath(); cx.arc(s.x,s.y,s.r,0,6.283); cx.fill();});
+  if(!reduce)requestAnimationFrame(drawSky);}
+sizeSky(); requestAnimationFrame(drawSky); window.addEventListener('resize',sizeSky);
+</script>
+</body>
+</html>

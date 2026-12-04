@@ -1,0 +1,12 @@
+.venv/
+.cache/
+downloads/
+clips/
+pipeline/.env
+__pycache__/
+postiz/.env
+data/
+repos/
+.claude/
+.env
+*.log

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline map prototype</title>
+<style>
+  :root{
+    --bg:#05070d; --panel:#0b1020; --line:#1b2540; --text:#e6ecff; --muted:#7886a8;
+    --cyan:#37e6ff; --violet:#9b6bff; --green:#48ffa8; --pink:#ff5fb0;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:Inter,system-ui,Segoe UI,sans-serif}
+  body{display:flex;flex-direction:column;min-height:100vh}
+  header{display:flex;align-items:center;gap:16px;padding:14px 22px;border-bottom:1px solid var(--line)}
+  header b{letter-spacing:.14em;font-size:13px;text-transform:uppercase}
+  header .sp{flex:1}
+  .url{flex:0 1 420px;display:flex;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;color:var(--muted);font-size:13px;overflow:hidden;white-space:nowrap}
+  button{font:inherit;cursor:pointer;border:1px solid var(--cyan);background:rgba(55,230,255,.08);color:var(--cyan);padding:9px 18px;border-radius:10px;letter-spacing:.06em;text-transform:uppercase;font-size:12px}
+  button:hover{background:rgba(55,230,255,.18)}
+  button[disabled]{opacity:.45;cursor:default}
+  main{flex:1;display:flex;flex-direction:column;min-height:0}
+  #stage{position:relative;flex:1;min-height:420px;margin:12px 22px;border:1px solid var(--line);border-radius:18px;overflow:hidden;
+    background-color:#070a14;background-image:radial-gradient(#162040 1px,transparent 1px);background-size:26px 26px}
+  svg#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .base{fill:none;stroke:#18274a;stroke-width:3;stroke-linecap:round}
+  .core{fill:none;stroke:#2a3d6e;stroke-width:1.2;stroke-linecap:round}
+  .beam{fill:none;stroke-linecap:round;stroke-width:3;stroke-dasharray:10 90;opacity:0;stroke-dashoffset:0}
+  .halo{fill:none;stroke-linecap:round;stroke-width:9;stroke-dasharray:10 90;opacity:0;filter:blur(5px)}
+  .edge.on .beam{opacity:1;animation:flow 1.1s linear infinite}
+  .edge.on .halo{opacity:.85;animation:flow 1.1s linear infinite}
+  .edge.on .core{stroke:var(--c)}
+  .edge.done .core{stroke:var(--c);opacity:.55}
+  @keyframes flow{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+  .node{position:absolute;transform:translate(-50%,-50%);width:150px;padding:12px 12px 10px;border-radius:16px;
+    background:rgba(11,16,32,.92);border:1px solid var(--line);text-align:left;transition:border-color .3s, box-shadow .3s}
+  .node h3{margin:0 0 2px;font-size:13px;font-weight:600;letter-spacing:.02em}
+  .node p{margin:0;font-size:11px;color:var(--muted);min-height:15px}
+  .node .tag{position:absolute;top:-9px;left:12px;font-size:9px;letter-spacing:.14em;text-transform:uppercase;background:var(--bg);padding:0 6px;color:var(--muted)}
+  .node .bar{margin-top:9px;height:3px;border-radius:2px;background:#16203c;overflow:hidden}
+  .node .bar i{display:block;height:100%;width:0;background:var(--c)}
+  .node .chk{position:absolute;top:8px;right:10px;font-size:12px;color:var(--c);opacity:0;transition:opacity .3s}
+  .node.working{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 0 26px -2px var(--c);animation:pulse 1.4s ease-in-out infinite}
+  .node.done{border-color:var(--c)}
+  .node.done .chk{opacity:1}
+  @keyframes pulse{50%{box-shadow:0 0 0 1px var(--c),0 0 40px 4px var(--c)}}
+  footer{display:flex;gap:18px;align-items:stretch;padding:0 22px 16px}
+  .stat{flex:0 0 auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 16px;min-width:110px}
+  .stat small{display:block;color:var(--muted);font-size:10px;letter-spacing:.12em;text-transform:uppercase}
+  .stat span{font-size:22px;font-weight:600}
+  #log{flex:1;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font:12px/1.6 ui-monospace,Consolas,monospace;color:var(--muted);height:78px;overflow:hidden}
+  #log div:last-child{color:var(--text)}
+  .note{position:absolute;right:16px;bottom:12px;font-size:11px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <b>Clipdeck</b>
+  <div class="url">https://youtube.com/watch?v=dQw4w9WgXcQ</div>
+  <div class="sp"></div>
+  <button id="run">Run once</button>
+</header>
+<main>
+  <div id="stage">
+    <svg id="wires" aria-hidden="true"></svg>
+    <div class="note">Prototype. Simulated data, not connected to the engine yet.</div>
+  </div>
+  <footer>
+    <div class="stat"><small>Clips found</small><span id="s-clips">0</span></div>
+    <div class="stat"><small>Queued</small><span id="s-queued">0</span></div>
+    <div class="stat"><small>Drafts made</small><span id="s-drafts">0</span></div>
+    <div id="log"></div>
+  </footer>
+</main>
+<script>
+var NODES=[
+ {id:'src',  x:8,  y:50, tag:'Input',    t:'Video link',   s:'Waiting',        c:'#9aa8d0'},
+ {id:'dl',   x:27, y:50, tag:'Ingest',   t:'Download',     s:'Idle',           c:'#37e6ff'},
+ {id:'clip', x:48, y:50, tag:'AI clipper',  t:'Find clips',   s:'Idle',           c:'#9b6bff'},
+ {id:'post', x:69, y:50, tag:'Publisher',   t:'Queue posts',  s:'Idle',           c:'#ff5fb0'},
+ {id:'yt',   x:91, y:20, tag:'Channel',  t:'YouTube',      s:'Not posted',     c:'#ff6b6b'},
+ {id:'ig',   x:91, y:50, tag:'Channel',  t:'Instagram',    s:'Not posted',     c:'#ff5fb0'},
+ {id:'tt',   x:91, y:80, tag:'Channel',  t:'TikTok',       s:'Not posted',     c:'#48ffa8'}
+];
+var EDGES=[
+ {a:'src',b:'dl',c:'#37e6ff'},{a:'dl',b:'clip',c:'#9b6bff'},{a:'clip',b:'post',c:'#ff5fb0'},
+ {a:'post',b:'yt',c:'#ff6b6b'},{a:'post',b:'ig',c:'#ff5fb0'},{a:'post',b:'tt',c:'#48ffa8'}
+];
+var stage=document.getElementById('stage'), svg=document.getElementById('wires'), el={}, ed={};
+var NS='http://www.w3.org/2000/svg';
+NODES.forEach(function(n){
+  var d=document.createElement('div'); d.className='node'; d.style.left=n.x+'%'; d.style.top=n.y+'%'; d.style.setProperty('--c',n.c);
+  d.innerHTML='<span class="tag">'+n.tag+'</span><span class="chk">&#10003;</span><h3>'+n.t+'</h3><p>'+n.s+'</p><div class="bar"><i></i></div>';
+  stage.appendChild(d); el[n.id]={box:d,p:d.querySelector('p'),bar:d.querySelector('.bar i')};
+});
+function mk(tag,cls){var e=document.createElementNS(NS,tag); if(cls)e.setAttribute('class',cls); return e;}
+EDGES.forEach(function(e,i){
+  var g=mk('g','edge'); g.style.setProperty('--c',e.c);
+  e.paths=['base','core','halo','beam'].map(function(c){var p=mk('path',c); p.setAttribute('pathLength','100'); if(c==='halo'||c==='beam')p.setAttribute('stroke',e.c); g.appendChild(p); return p;});
+  svg.appendChild(g); ed[e.a+'>'+e.b]=g;
+});
+function layout(){
+  var W=stage.clientWidth,H=stage.clientHeight,pos={};
+  NODES.forEach(function(n){pos[n.id]={x:n.x/100*W,y:n.y/100*H,w:el[n.id].box.offsetWidth};});
+  EDGES.forEach(function(e){
+    var A=pos[e.a],B=pos[e.b],x1=A.x+A.w/2,y1=A.y,x2=B.x-B.w/2,y2=B.y,dx=(x2-x1)*0.5;
+    var d='M'+x1+' '+y1+' C'+(x1+dx)+' '+y1+' '+(x2-dx)+' '+y2+' '+x2+' '+y2;
+    e.paths.forEach(function(p){p.setAttribute('d',d);});
+  });
+}
+window.addEventListener('resize',layout); layout();
+
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+var logEl=document.getElementById('log');
+function log(t){var d=document.createElement('div'); d.textContent=new Date().toLocaleTimeString([], {hour12:false})+'  '+t; logEl.appendChild(d); while(logEl.children.length>3)logEl.removeChild(logEl.firstChild);}
+function set(id,state,text){var n=el[id]; n.box.classList.remove('working','done'); if(state)n.box.classList.add(state); if(text!=null)n.p.textContent=text;}
+function edge(k,state){var g=ed[k]; g.classList.remove('on','done'); if(state)g.classList.add(state);}
+async function progress(id,ms){var b=el[id].bar,t0=Date.now(); while(Date.now()-t0<ms){b.style.width=Math.min(100,(Date.now()-t0)/ms*100)+'%'; await sleep(40);} b.style.width='100%';}
+function reset(){
+  NODES.forEach(function(n){set(n.id,null,n.s); el[n.id].bar.style.width='0';});
+  Object.keys(ed).forEach(function(k){edge(k,null);});
+  ['s-clips','s-queued','s-drafts'].forEach(function(i){document.getElementById(i).textContent='0';});
+}
+async function run(){
+  var btn=document.getElementById('run'); btn.disabled=true; reset();
+  set('src','done','Link received'); log('Link received');
+  edge('src>dl','on'); await sleep(900); edge('src>dl','done');
+  set('dl','working','Downloading 1080p'); log('Ingest: downloading video'); await progress('dl',2400); set('dl','done','video.mp4 ready'); log('Ingest: download complete');
+  edge('dl>clip','on'); await sleep(900); edge('dl>clip','done');
+  set('clip','working','Transcribing'); log('AI clipper: transcribing'); await progress('clip',1600);
+  el.clip.p.textContent='Finding topics'; el.clip.bar.style.width='0'; await progress('clip',1400);
+  document.getElementById('s-clips').textContent='3'; set('clip','done','3 clips cut'); log('AI clipper: 3 clips cut');
+  edge('clip>post','on'); await sleep(900); edge('clip>post','done');
+  set('post','working','Uploading clips'); log('Publisher: uploading 3 clips'); await progress('post',1800);
+  document.getElementById('s-queued').textContent='3'; set('post','done','3 queued'); log('Publisher: 3 queued');
+  ['yt','ig','tt'].forEach(function(id){edge('post>'+id,'on');}); await sleep(1100);
+  var n=0; for (const id of ['yt','ig','tt']){ edge('post>'+id,'done'); set(id,'done','Draft saved'); n++; document.getElementById('s-drafts').textContent=n; log('Draft saved on '+el[id].box.querySelector('h3').textContent); await sleep(450); }
+  log('Cycle complete'); btn.disabled=false; btn.textContent='Run again';
+}
+document.getElementById('run').addEventListener('click',run);
+log('Ready');
+</script>
+</body>
+</html>
