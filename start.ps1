@@ -14,7 +14,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Starting Postiz..."
-Push-Location "$root\postiz"; docker compose up -d; Pop-Location
+Push-Location "$root\postiz"
+docker compose up -d
+# One of its services can exit if it starts before its database is ready; a second pass starts anything that stopped.
+Start-Sleep 25; docker compose up -d
+Pop-Location
 
 Write-Host "Starting Clipdeck on http://localhost:8800 (Ctrl+C to stop)"
 Start-Job { Start-Sleep 4; Start-Process "http://localhost:8800" } | Out-Null
