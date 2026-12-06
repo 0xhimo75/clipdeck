@@ -84,3 +84,9 @@ point `POSTIZ_SETTINGS_FILE` at it.
 - The clip finder splits by topic shift. It does not rank clips by virality, so check drafts before approving them.
 - `--vertical` (9:16 crops) needs a HuggingFace token and downloads models on first use.
 - GPU: tested on an RTX 3050 Ti (4 GB). The `small` transcription model is the safe default; `medium` may run out of VRAM.
+
+## License
+
+Copyright (c) 2026 0xhimo75. Licensed under the GNU Affero General Public License v3.0 (see `LICENSE`).
+You may use, modify and share Clipdeck, including commercially, but any modified version you distribute or run as a service
+for others must also be released under the AGPL-3.0 with its source code. Credits for the components it runs are in `THIRD_PARTY.md`.
