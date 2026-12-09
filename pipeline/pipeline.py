@@ -148,8 +148,9 @@ def stage_clip(
     chosen = sorted(usable[:max_clips], key=lambda c: c.start_time)
     if not chosen:
         raise SystemExit(
-            f"ClipsAI found {len(found)} segments but none between {min_seconds}s and {max_seconds}s; "
-            "widen --min-seconds/--max-seconds"
+            f"ClipsAI found {len(found)} speech segment(s) but none between {min_seconds:g}s and {max_seconds:g}s. "
+            "Use a video with more talking, or widen the clip length range "
+            "(lane Settings, or --min-seconds/--max-seconds)"
         )
 
     token = env("HF_TOKEN")

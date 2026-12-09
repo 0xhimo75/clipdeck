@@ -80,7 +80,7 @@ def save_jobs() -> None:
 # --------------------------------------------------------------------------- models
 class LaneIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
-    channel_id: str = Field(min_length=1, max_length=80)
+    channel_id: str = Field(default="", max_length=80)  # "" = clips only: download and cut, no posting
     max_clips: int = Field(3, ge=1, le=10)
     min_seconds: int = Field(15, ge=5, le=120)
     max_seconds: int = Field(60, ge=10, le=180)
@@ -144,6 +144,10 @@ _SCRUB = [
 ]
 
 
+_NOISE = re.compile(r"Warning|warnings\.warn|^\s|^\[nltk_data\]|To support symlinks|Model was trained with|"
+                    r"Detected language|No language specified|It can be re-enabled|See https://")
+
+
 def scrub(text: str | None) -> str | None:
     """Neutral wording for anything shown in the UI, so upstream tool names never reach the screen."""
     if not text:
@@ -187,7 +191,8 @@ def run_stage(job: dict, key: str, args: list[str], extra_env: dict | None = Non
     if job["status"] == "cancelled":
         raise RuntimeError("cancelled")
     if rc != 0:
-        tail = [l for l in out if not l.startswith("[pipeline]")][-3:] or out[-3:]
+        # Skip library warnings and indented traceback lines so the real reason (usually the last line) is shown.
+        tail = [l for l in out if not l.startswith("[pipeline]") and not _NOISE.search(l)][-2:] or out[-3:]
         raise RuntimeError(" | ".join(tail)[:400] or f"pipeline exited with code {rc}")
     return out
 
@@ -222,6 +227,13 @@ def execute(job: dict, lane: dict) -> None:
         manifest = json.loads((ROOT / "clips" / vid / "manifest.json").read_text(encoding="utf-8"))
         job["clips"] = [{"file": m["file"], "start": m["start"], "end": m["end"], "text": m["text"][:200]} for m in manifest]
         set_stage(job, "clip", "done", f"{len(manifest)} clips cut")
+
+        if not lane["channel_id"]:  # clips-only lane: stop after cutting
+            set_stage(job, "post", "done", "Skipped (clips only)")
+            set_stage(job, "ch", "done", f"Saved in clips\\{vid}")
+            with lock:
+                job["status"] = "done"
+            return
 
         key = "post"
         set_stage(job, "post", "working", "Starting")
@@ -287,13 +299,18 @@ def state():
                 "running": sum(1 for j in jobs if j["status"] in ("queued", "running"))}
 
 
-@app.post("/api/lanes")
-def add_lane(body: LaneIn):
-    chs, _ = channels(force=True)
-    if body.channel_id not in {c["id"] for c in chs}:
-        raise HTTPException(400, "unknown channel")
+def check_lane(body: LaneIn) -> None:
+    if body.channel_id:
+        chs, _ = channels(force=True)
+        if body.channel_id not in {c["id"] for c in chs}:
+            raise HTTPException(400, "unknown channel")
     if body.min_seconds >= body.max_seconds:
         raise HTTPException(400, "min seconds must be below max seconds")
+
+
+@app.post("/api/lanes")
+def add_lane(body: LaneIn):
+    check_lane(body)
     with lock:
         ln = {"id": uuid.uuid4().hex[:8], **body.model_dump()}
         lanes.append(ln)
@@ -303,8 +320,7 @@ def add_lane(body: LaneIn):
 
 @app.put("/api/lanes/{lane_id}")
 def edit_lane(lane_id: str, body: LaneIn):
-    if body.min_seconds >= body.max_seconds:
-        raise HTTPException(400, "min seconds must be below max seconds")
+    check_lane(body)
     with lock:
         ln = find_lane(lane_id)
         ln.update(body.model_dump())
@@ -329,7 +345,7 @@ def run_lane(lane_id: str, body: RunIn):
     u = urlparse(body.url.strip())
     if u.scheme not in ("http", "https") or not u.netloc:
         raise HTTPException(400, "enter a full http(s) video link")
-    if ln["mode"] == "now" and not body.confirm_live:
+    if ln["channel_id"] and ln["mode"] == "now" and not body.confirm_live:
         raise HTTPException(400, "this lane posts live; confirm_live is required")
     with lock:
         if any(j["lane_id"] == lane_id and j["status"] in ("queued", "running") for j in jobs):

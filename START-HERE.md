@@ -16,6 +16,15 @@ GPU, and queues them to that channel.
 
 They read best on GitHub: https://github.com/0xhimo75/clipdeck. Click a file name to see it formatted.
 
+## Clips without posting (works right away)
+
+You do not need a connected channel to make clips. Click **+ Add channel lane** and leave Channel on
+**"None: clips only (no posting)"**. Then paste a link and click **Run lane**. Clips appear under **Clips**, and the files
+are saved in `clips\<video id>\` in the project folder. Upload them yourself, or add a channel to the lane later.
+
+Clipping works best on **talking** videos (podcasts, interviews, commentary, vlogs). It finds clips by where the topic
+changes in the speech, so music videos, cartoons and silent gameplay give few or no clips.
+
 ## Every day
 
 1. **Start:** double-click `Clipdeck.bat`. The browser opens http://localhost:8800 after about a minute.

@@ -36,7 +36,7 @@ quit Docker Desktop (tray icon -> Quit), wait 10 seconds, then double-click `Cli
 | "ffmpeg not found" | `winget install --id Gyan.FFmpeg -e`, reopen the window. |
 | Find clips: "CUDA out of memory" | Edit the lane, set transcription quality to `small` or `base`. Close games or other GPU apps. |
 | Find clips is very slow | No NVIDIA GPU, so it runs on the CPU. Use `tiny` or `base`. |
-| Find clips: "0 clips" | Video too short or no speech. Lower the minimum clip length in the lane. |
+| Find clips: "found N speech segment(s) but none between ..." | The video has little talking (music, cartoons, gameplay), or its talking sections are shorter or longer than the lane's range. Use a talking-heavy video, or widen Shortest/Longest clip in lane Settings (for example 5 to 120). |
 | Clips start or end mid-sentence | Known limitation: the clip finder cuts at topic changes, not perfectly at sentence boundaries. Trim in an editor if needed. |
 | Vertical (9:16) fails with "401" / "gated repo" | HF_TOKEN missing or wrong, or the model terms were not accepted (see SETUP-YOUTUBE.md, Optional: vertical). |
 | Queue posts: "no channels" / "unknown channel" | The lane's channel was disconnected or removed. Edit the lane and pick the channel again. |
@@ -59,6 +59,7 @@ Only this component should be updated this way. Leave the others at their tested
 
 | Problem | Fix |
 |---|---|
+| Google says **"Missing required parameter: client_id"** (Error 400: invalid_request) | `postiz\.env` has no Google Client ID yet, or the publisher was not restarted after saving it. Fill in both values (SETUP-YOUTUBE.md, section 1), save, then `cd postiz; docker compose up -d`. |
 | Google says **redirect_uri_mismatch** | The redirect URI in Google Cloud must be exactly `http://localhost:4007/integrations/social/youtube` (http, not https; no trailing slash). |
 | Google says **access_denied** / "has not completed the Google verification process" | That Google account is not a **Test user**. Add it at console.cloud.google.com/auth/audience. |
 | "Google hasn't verified this app" | Normal for your own app. Click **Advanced -> Go to clipdeck (unsafe)**. |

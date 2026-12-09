@@ -171,15 +171,16 @@ function buildRow(L){
 function paintRow(r,L){
   r.L=L;var col=platColor(L.channel&&L.channel.identifier), job=L.job, busy=job&&(job.status==='running'||job.status==='queued');
   r.el.style.setProperty('--lc',col);r.av.textContent=(L.name||'?').charAt(0).toUpperCase();r.nm.textContent=L.name;
-  r.pl.textContent=L.channel?(platName(L.channel.identifier)+' · '+L.channel.name):'Channel no longer connected';
-  r.cfg.textContent=L.max_clips+' clips, '+L.min_seconds+'-'+L.max_seconds+'s, '+(L.vertical?'vertical, ':'')+L.mode+(L.channel&&L.channel.identifier.indexOf('youtube')===0?', '+L.visibility:'');
-  r.run.disabled=!!busy||!L.channel;r.run.textContent=job&&!busy?'Run again':'Run lane';
+  var clipsOnly=!L.channel_id;
+  r.pl.textContent=clipsOnly?'Clips only (not posting)':L.channel?(platName(L.channel.identifier)+' · '+L.channel.name):'Channel no longer connected';
+  r.cfg.textContent=L.max_clips+' clips, '+L.min_seconds+'-'+L.max_seconds+'s'+(L.vertical?', vertical':'')+(clipsOnly?'':', '+L.mode+(L.channel&&L.channel.identifier.indexOf('youtube')===0?', '+L.visibility:''));
+  r.run.disabled=!!busy||(!clipsOnly&&!L.channel);r.run.textContent=job&&!busy?'Run again':'Run lane';
   r.cancel.style.display=busy?'':'none';r.clipsBtn.style.display=job&&job.clips&&job.clips.length?'':'none';r.logBtn.style.display=job?'':'none';
   r.url.disabled=!!busy;
   STAGES.forEach(function(s){
     var n=r.nodes[s.id],st=job?job.stages[s.id]:{state:'pending',msg:''},c=s.id==='ch'?col:s.c;
     n.box.style.setProperty('--c',c);
-    if(s.id==='ch'){n.h.textContent=L.name;n.tag.textContent=platName(L.channel&&L.channel.identifier);}
+    if(s.id==='ch'){n.h.textContent=L.name;n.tag.textContent=clipsOnly?'Clips folder':platName(L.channel&&L.channel.identifier);}
     n.box.classList.remove('working','done','error');
     if(st.state==='working'||st.state==='queued')n.box.classList.add('working');else if(st.state==='done')n.box.classList.add('done');else if(st.state==='error')n.box.classList.add('error');
     n.p.textContent=st.msg||(st.state==='pending'?s.s:st.state);
@@ -210,7 +211,7 @@ new ResizeObserver(layout).observe(box);window.addEventListener('resize',layout)
 function runLane(r){
   var L=r.L,url=r.url.value.trim();
   if(!url){r.url.focus();return;}
-  if(L.mode==='now'&&!confirm('This lane posts LIVE to '+L.name+' as soon as the clips are ready. Continue?'))return;
+  if(L.channel_id&&L.mode==='now'&&!confirm('This lane posts LIVE to '+L.name+' as soon as the clips are ready. Continue?'))return;
   api('POST','/api/lanes/'+L.id+'/run',{url:url,confirm_live:L.mode==='now'}).then(poll).catch(function(e){alert(e.message);});
 }
 document.getElementById('runall').addEventListener('click',function(){Object.keys(rows).forEach(function(id){var r=rows[id];if(r.url.value.trim()&&!r.run.disabled)runLane(r);});});
@@ -227,7 +228,7 @@ function render(){
   Object.keys(rows).forEach(function(id){if(!ids[id]){var r=rows[id];r.edges.forEach(function(e){svg.removeChild(e.g);});box.removeChild(r.el);delete rows[id];}});
   var b=document.getElementById('banner');b.textContent='';
   if(S.publisher_error){b.appendChild(h('div',{'class':'banner'},[h('b',{text:'The publisher is not reachable. '}),S.publisher_error,h('div',{text:'Make sure Docker Desktop is running, then run start.ps1 again.'})]));}
-  else if(!S.channels.length){b.appendChild(h('div',{'class':'banner'},[h('b',{text:'No channels connected yet.'}),h('ol',{},[h('li',{text:'Click Manage channels (top right), then Add channel.'}),h('li',{text:'Pick YouTube, Instagram or TikTok and sign in. YouTube needs the Google credentials from the README first.'}),h('li',{text:'Come back here and click Add channel lane.'})])]));}
+  else if(!S.channels.length){b.appendChild(h('div',{'class':'banner'},[h('b',{text:'No channels connected yet.'}),h('ol',{},[h('li',{text:'Click Manage channels (top right), then Add channel.'}),h('li',{text:'Pick YouTube, Instagram or TikTok and sign in. YouTube needs the Google credentials from the README first.'}),h('li',{text:'Come back here and click Add channel lane.'})]),h('div',{text:'Want clips right now? Add a lane and choose "None: clips only". It downloads and cuts clips without posting.'})]));}
   document.getElementById('s-lanes').textContent=S.lanes.length;document.getElementById('s-run').textContent=S.running;
   document.getElementById('s-clips').textContent=S.lanes.reduce(function(a,l){return a+l.totals.clips;},0);
   layout();
@@ -244,7 +245,7 @@ function openEdit(L){
   function field(label,el,full){var l=h('label',{'class':full?'full':''},[label,el]);return l;}
   function inp(k,type,extra){f[k]=h('input',Object.assign({type:type,value:String(d[k])},extra||{}));return f[k];}
   function sel(k,opts){f[k]=h('select',{},opts.map(function(o){var op=h('option',{value:o[0],text:o[1]});if(String(d[k])===o[0])op.selected=true;return op;}));return f[k];}
-  f.channel_id=sel('channel_id',S.channels.map(function(c){return [c.id,platName(c.identifier)+' · '+c.name+(c.disabled?' (disabled)':'')];}));
+  f.channel_id=sel('channel_id',[['','None: clips only (no posting)']].concat(S.channels.map(function(c){return [c.id,platName(c.identifier)+' · '+c.name+(c.disabled?' (disabled)':'')];})));
   var msg=h('div',{'class':'msg'});
   f.vertical=h('input',{type:'checkbox'});f.vertical.checked=!!d.vertical;
   var grid=h('div',{'class':'grid'},[
@@ -267,7 +268,7 @@ function openEdit(L){
   save.addEventListener('click',function(){
     var body={name:f.name.value.trim(),channel_id:f.channel_id.value,max_clips:+f.max_clips.value,min_seconds:+f.min_seconds.value,max_seconds:+f.max_seconds.value,
       vertical:f.vertical.checked,mode:f.mode.value,visibility:f.visibility.value,interval_hours:+f.interval_hours.value,caption:f.caption.value,whisper_model:f.whisper_model.value};
-    if(!body.name){msg.textContent='Give the lane a name.';return;} if(!body.channel_id){msg.textContent='Connect a channel first (Manage channels).';return;}
+    if(!body.name){msg.textContent='Give the lane a name.';return;}
     api(L?'PUT':'POST',L?'/api/lanes/'+L.id:'/api/lanes',body).then(function(){close('m-edit');poll();}).catch(function(e){msg.textContent=e.message;});
   });
   openModal('m-edit','edit-card',[h('h2',{text:L?'Lane settings':'Add channel lane'}),grid,msg,h('div',{'class':'actions'},acts)]);
@@ -276,7 +277,7 @@ function openClips(L){
   var j=L.job;if(!j||!j.clips.length||!j.video_id)return;
   var g=h('div',{'class':'clips'},j.clips.map(function(c){var v=h('video',{controls:true,preload:'metadata',src:'/api/clips/'+encodeURIComponent(j.video_id)+'/'+encodeURIComponent(c.file)});
     return h('div',{},[v,h('p',{text:Math.round(c.start)+'s-'+Math.round(c.end)+'s. '+c.text})]);}));
-  openModal('m-clips','clips-card',[h('h2',{text:L.name+': clips'}),g,h('div',{'class':'actions'},[h('button',{'class':'ghost',text:'Close',on:{click:function(){close('m-clips');document.getElementById('clips-card').textContent='';}}})])]);
+  openModal('m-clips','clips-card',[h('h2',{text:L.name+': clips'}),h('p',{text:'Files are saved in the project folder under clips\\'+j.video_id+'\\'}),g,h('div',{'class':'actions'},[h('button',{'class':'ghost',text:'Close',on:{click:function(){close('m-clips');document.getElementById('clips-card').textContent='';}}})])]);
 }
 function openLog(L){
   if(!L.job)return;var pre=h('pre',{text:'Loading...'});
