@@ -5,6 +5,10 @@ services:
     image: ghcr.io/gitroomhq/postiz-app:latest
     container_name: postiz
     restart: always
+    # Clips are stored as http://localhost:4007/uploads/... and the publisher reads them back from
+    # that address when uploading to YouTube. Inside the container its web server only listens on
+    # 5000, so also listen on 4007 there. Same start command as the image otherwise.
+    command: ["sh", "-c", "grep -q 'listen 4007;' /etc/nginx/nginx.conf || sed -i 's/listen 5000;/listen 5000; listen 4007;/' /etc/nginx/nginx.conf; nginx && pnpm run pm2"]
     environment:
       # === Required Settings
       MAIN_URL: 'http://localhost:4007'
@@ -17,6 +21,10 @@ services:
       TEMPORAL_ADDRESS: 'temporal:7233'
       IS_GENERAL: 'true'
       DISABLE_REGISTRATION: 'true'
+      # Its anti-SSRF guard refuses every local address, including its own upload URLs above,
+      # so on this single-user PC install it is off. All ports are bound to 127.0.0.1;
+      # never expose port 4007 to the internet with this set.
+      DISABLE_SSRF_PROTECTION: 'true'
 
       # === Storage Settings
       STORAGE_PROVIDER: 'local'

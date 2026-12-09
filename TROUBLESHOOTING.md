@@ -43,6 +43,7 @@ quit Docker Desktop (tray icon -> Quit), wait 10 seconds, then double-click `Cli
 | Vertical (9:16) fails with "401" / "gated repo" | HF_TOKEN missing or wrong, or the model terms were not accepted (see SETUP-YOUTUBE.md, Optional: vertical). |
 | Queue posts: "no channels" / "unknown channel" | The lane's channel was disconnected or removed. Edit the lane and pick the channel again. |
 | Queue posts: 401 / "Unauthorized" | The API key in `pipeline\.env` is wrong or was regenerated. Paste the current key (publisher Settings -> Agents / Dev). |
+| Post shows "Could not publish after several attempts"; `docker logs postiz` says "Blocked IP" or "ECONNREFUSED 127.0.0.1:4007" | The publisher must read its own clips back from `localhost:4007`. `postiz\docker-compose.yml` handles this (`DISABLE_SSRF_PROTECTION` plus the `command:` line that adds port 4007 inside). If you replaced that file, restore it from the repo and run `docker compose up -d` in `postiz`. Then open the failed post and post it again. |
 | Lane stuck on "Waiting for GPU" | Another lane is clipping; they queue one at a time on purpose. |
 
 ### Updating the downloader
