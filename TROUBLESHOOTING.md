@@ -48,8 +48,8 @@ quit Docker Desktop (tray icon -> Quit), wait 10 seconds, then double-click `Cli
 YouTube changes often, and the downloader needs updates every few weeks. In PowerShell in the project folder:
 
 ```powershell
-git -C repos\yt-dlp checkout master
-git -C repos\yt-dlp pull
+git -C repos\yt-dlp fetch --depth 1 origin master
+git -C repos\yt-dlp checkout --force FETCH_HEAD
 .\.venv\Scripts\python.exe -m pip install --upgrade ".\repos\yt-dlp[default]"
 ```
 

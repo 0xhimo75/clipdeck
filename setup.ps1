@@ -44,18 +44,22 @@ if ($need.Count -gt 0) {
 # ---------------------------------------------------------------- 2. the three tools, at the tested versions
 Say "2/5  Getting the three tools at the tested versions"
 # (The publisher runs from its Docker image, so its source code is not needed here.)
+# Exact commits that were security-reviewed (whisperX = tag v3.2.0). Only that one commit is downloaded.
 $repos = @(
-    @{dir="yt-dlp";   url="https://github.com/yt-dlp/yt-dlp";   ref="da452a5"},
-    @{dir="clipsai";  url="https://github.com/ClipsAI/clipsai"; ref="8e73c8a"},
-    @{dir="whisperx"; url="https://github.com/m-bain/whisperX"; ref="v3.2.0"}
+    @{dir="yt-dlp";   url="https://github.com/yt-dlp/yt-dlp";   sha="da452a569fb3d04091468d920f9b9e68512e0373"},
+    @{dir="clipsai";  url="https://github.com/ClipsAI/clipsai"; sha="8e73c8adc112c745b84ec240f11a91457bfd3141"},
+    @{dir="whisperx"; url="https://github.com/m-bain/whisperX"; sha="7307306a9d8dd0d261e588cc933322454f853853"}
 )
 New-Item -ItemType Directory -Force "$root\repos" | Out-Null
 foreach ($r in $repos) {
     $d = "$root\repos\$($r.dir)"
-    # --filter=blob:none downloads file contents only for the version we use, which keeps this fast.
-    if (-not (Test-Path "$d\.git")) { git clone --quiet --filter=blob:none $r.url $d }
-    git -C $d checkout --quiet $r.ref
-    if ($LASTEXITCODE -eq 0) { Ok "$($r.dir) at $($r.ref)" } else { Bad "$($r.dir): could not check out $($r.ref)"; exit 1 }
+    if (-not (Test-Path "$d\.git")) { git init --quiet $d; git -C $d remote add origin $r.url }
+    if ((git -C $d rev-parse HEAD 2>$null) -ne $r.sha) {
+        git -C $d fetch --quiet --depth 1 origin $r.sha
+        git -C $d checkout --quiet --force FETCH_HEAD
+    }
+    if ((git -C $d rev-parse HEAD 2>$null) -eq $r.sha) { Ok "$($r.dir) at $($r.sha.Substring(0,7)) (verified)" }
+    else { Bad "$($r.dir): could not get commit $($r.sha.Substring(0,7)). Check the internet connection and run again."; exit 1 }
 }
 
 # ---------------------------------------------------------------- 3. python environment
