@@ -15,8 +15,7 @@
     radial-gradient(ellipse 50% 45% at 84% 72%,rgba(40,140,255,.13),transparent 70%),
     radial-gradient(ellipse 38% 30% at 62% 8%,rgba(255,90,190,.09),transparent 70%),
     radial-gradient(ellipse 30% 26% at 30% 92%,rgba(40,230,200,.07),transparent 70%)}
-  .band{position:fixed;left:-20%;top:-10%;width:140%;height:120%;z-index:0;pointer-events:none;filter:blur(36px);
-    background:linear-gradient(118deg,transparent 34%,rgba(130,140,255,.07) 46%,rgba(255,170,230,.055) 51%,rgba(120,200,255,.05) 56%,transparent 68%);animation:drift 90s ease-in-out infinite alternate}
+  #mw{position:fixed;left:-5%;top:-5%;width:110%;height:110%;z-index:0;pointer-events:none;opacity:.92;animation:drift 140s ease-in-out infinite alternate}
   @keyframes drift{from{transform:translate3d(-2%,0,0) rotate(0)}to{transform:translate3d(2%,1%,0) rotate(1.2deg)}}
   header,main,footer,.banner{position:relative;z-index:1}
   header{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line);background:rgba(3,4,10,.55)}
@@ -93,11 +92,11 @@
   .clips p{margin:4px 0 0;font-size:10.5px;color:var(--muted);line-height:1.4}
   pre{white-space:pre-wrap;font-size:11px;color:var(--muted);max-height:50vh;overflow:auto;margin:0}
   .msg{font-size:12px;color:var(--red);margin-top:8px;min-height:16px}
-  @media (prefers-reduced-motion:reduce){.band{animation:none}.node.working{animation:none}}
+  @media (prefers-reduced-motion:reduce){#mw{animation:none}.node.working{animation:none}}
 </style>
 </head>
 <body>
-<canvas id="sky" aria-hidden="true"></canvas><div class="galaxy"></div><div class="band"></div>
+<canvas id="mw" aria-hidden="true"></canvas><div class="galaxy"></div><canvas id="sky" aria-hidden="true"></canvas>
 <header>
   <b>Clipdeck</b>
   <span class="pill" id="pz"><i></i><span>Checking publisher</span></span>
@@ -292,6 +291,41 @@ function sizeSky(){cv.width=innerWidth;cv.height=innerHeight;stars=[];var n=Math
   for(var i=0;i<n;i++)stars.push({x:Math.random()*cv.width,y:Math.random()*cv.height,r:Math.random()*1.15+.2,a:Math.random()*.6+.15,s:Math.random()*.02+.004,p:Math.random()*6.28,t:Math.random()<.14?[190,200,255]:(Math.random()<.1?[255,215,190]:[255,255,255])});}
 function drawSky(t){cx.clearRect(0,0,cv.width,cv.height);stars.forEach(function(s){var a=reduce?s.a:s.a*(.65+.35*Math.sin(t*s.s+s.p));cx.fillStyle='rgba('+s.t[0]+','+s.t[1]+','+s.t[2]+','+a+')';cx.beginPath();cx.arc(s.x,s.y,s.r,0,6.283);cx.fill();});if(!reduce)requestAnimationFrame(drawSky);}
 sizeSky();requestAnimationFrame(drawSky);window.addEventListener('resize',sizeSky);
+
+// Milky Way: painted once per window size from seeded noise (same galaxy every load), then only drifted by CSS.
+var mw=document.getElementById('mw'),mx=mw.getContext('2d');
+function hash(x,y){var h=(Math.imul(x,374761393)+Math.imul(y,668265263))|0;h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967296;}
+function vn(x,y){var xi=Math.floor(x),yi=Math.floor(y),xf=x-xi,yf=y-yi,u=xf*xf*(3-2*xf),v=yf*yf*(3-2*yf),
+  a=hash(xi,yi),b=hash(xi+1,yi),c=hash(xi,yi+1),d=hash(xi+1,yi+1);return a+(b-a)*u+(c-a)*v+(a-b-c+d)*u*v;}
+function fbm(x,y,o){var s=0,amp=.5,f=1;for(var i=0;i<o;i++){s+=amp*vn(x*f,y*f);f*=2.03;amp*=.5;}return s;}
+function rng(seed){return function(){seed|=0;seed=seed+0x6D2B79F5|0;var t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function paintMW(){
+  var W=Math.round(innerWidth*1.1),H=Math.round(innerHeight*1.1);mw.width=W;mw.height=H;
+  var S=W*H>2.6e6?4:3,w=Math.ceil(W/S),h=Math.ceil(H/S),off=document.createElement('canvas');off.width=w;off.height=h;
+  var oc=off.getContext('2d'),img=oc.createImageData(w,h),D=img.data;
+  var ang=-0.6,ca=Math.cos(ang),sa=Math.sin(ang),diag=Math.hypot(w,h),bw=diag*.1,ox=w*.5,oy=h*.54;
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++){
+    var dx=x-ox,dy=y-oy,along=(dx*ca+dy*sa)/diag,across=(-dx*sa+dy*ca)/bw;
+    var ac=across+(fbm(x*.02+7.3,y*.02+1.7,4)-.5)*.9;                    // wobbly band edges
+    var prof=Math.exp(-ac*ac*.9);
+    var core=Math.exp(-Math.pow((along-.06)/.13,2))*Math.exp(-ac*ac*.7); // galactic bulge
+    var u=along*diag*.07,v=across*bw*.1;
+    var cl=fbm(u+3.1,v+9.2,7);
+    var lum=prof*(.12+cl*cl*1.1)+core*.55;                                // star clouds
+    var dust=Math.min(1,Math.max(0,(fbm(u*3+11.5,v*3.6+4.4,6)-.47)*2.6))*Math.exp(-Math.pow(ac*1.7+.15,2));
+    lum=Math.max(0,lum*(1-dust*.75));                                     // dark dust lanes
+    var wc=Math.min(1,core*1.5),i=(y*w+x)*4;
+    D[i]=172+55*wc;D[i+1]=182+32*wc;D[i+2]=228-40*wc;D[i+3]=Math.min(150,lum*lum*70+lum*42);
+  }
+  oc.putImageData(img,0,0);
+  mx.clearRect(0,0,W,H);mx.imageSmoothingQuality='high';mx.filter='blur('+S*.45+'px)';mx.drawImage(off,0,0,W,H);mx.filter='none';
+  var R=rng(7),n=Math.round(W*H/60),BW=bw*S,OX=W*.5,OY=H*.54;                // dense star field along the band
+  for(var k=0;k<n;k++){var px=R()*W,py=R()*H,q=(-(px-OX)*sa+(py-OY)*ca)/BW;if(R()>Math.exp(-q*q*.75)*.85+.02)continue;
+    var big=R()<.025,sz=big?R()*1.2+.8:R()*.7+.3;mx.globalAlpha=big?R()*.4+.5:R()*.45+.12;
+    mx.fillStyle=R()<.15?'#c8d4ff':(R()<.2?'#ffe0c0':'#ffffff');mx.fillRect(px,py,sz,sz);}
+  mx.globalAlpha=1;
+}
+var mwT;paintMW();window.addEventListener('resize',function(){clearTimeout(mwT);mwT=setTimeout(paintMW,250);});
 </script>
 </body>
 </html>
