@@ -56,13 +56,50 @@ def log(msg: str) -> None:
     print(f"[pipeline] {msg}", flush=True)
 
 
+def _use_safe_text_embedder() -> None:
+    """Make the clip finder's sentence model fit small graphics cards.
+
+    The stock embedder loads a 1.4 GB model straight onto the GPU and crashes with
+    "CUDA out of memory" on 4 GB laptop cards. This one uses half precision on the GPU
+    (about 0.7 GB) and falls back to the processor if the GPU is still too full.
+    """
+    import gc
+
+    import clipsai.clip.clipfinder as clipfinder
+    import torch
+    from sentence_transformers import SentenceTransformer
+
+    class SafeTextEmbedder:
+        name = "all-roberta-large-v1"
+
+        def embed_sentences(self, sentences: list) -> "torch.Tensor":
+            if torch.cuda.is_available():
+                model = None
+                try:
+                    model = SentenceTransformer(self.name, device="cpu").half().to("cuda")
+                    return torch.tensor(model.encode(sentences, batch_size=8)).float()
+                except torch.cuda.OutOfMemoryError:
+                    log("graphics card memory is full, finding clips on the processor (slower) ...")
+                finally:
+                    del model
+                    gc.collect()
+                    torch.cuda.empty_cache()
+            model = SentenceTransformer(self.name, device="cpu")
+            return torch.tensor(model.encode(sentences, batch_size=16))
+
+    clipfinder.TextEmbedder = SafeTextEmbedder
+
+
 # --------------------------------------------------------------------------- stage 1: yt-dlp
 def stage_download(url: str, cookies_from_browser: str | None = None) -> str:
     import yt_dlp
 
     DOWNLOADS.mkdir(exist_ok=True)
     opts = {
-        "format": "bv*[height<=1080]+ba/b[height<=1080]/b",
+        # Prefer plain H.264 over normal https (fast, cuts cleanly); the huge "Premium"
+        # HLS streams are often slow to download, so they are only a last resort.
+        "format": ("bv*[height<=1080][vcodec^=avc1][protocol^=http]+ba[ext=m4a]"
+                   "/bv*[height<=1080][protocol^=http]+ba/bv*[height<=1080]+ba/b[height<=1080]/b"),
         "merge_output_format": "mp4",
         "outtmpl": str(DOWNLOADS / "%(id)s" / "video.%(ext)s"),
         "noplaylist": True,
@@ -70,6 +107,13 @@ def stage_download(url: str, cookies_from_browser: str | None = None) -> str:
         "restrictfilenames": True,
         # YouTube needs a JS runtime for signature/n-challenges; yt-dlp defaults to deno only.
         "js_runtimes": {"deno": {}, "node": {}},
+        # Slow or flaky connections: wait longer, retry hard, and never skip a piece
+        # (a skipped piece means a video with holes in it).
+        "socket_timeout": 60,
+        "retries": 15,
+        "fragment_retries": 30,
+        "skip_unavailable_fragments": False,
+        "concurrent_fragment_downloads": 4,
         "noprogress": True,  # progress bars flood non-interactive logs
         "no_warnings": False,
     }
@@ -135,17 +179,55 @@ def stage_clip(
         info = json.loads(info_path.read_text(encoding="utf-8"))
     source_title = info.get("title", video_id)
 
-    log(f"transcribing with whisperx ({whisper_model}) ...")
-    transcriber = Transcriber(model_size=whisper_model)
-    transcription = transcriber.transcribe(audio_file_path=str(src))
+    # The transcript is saved next to the video, so a retry (or a new clip length range)
+    # skips the slow transcription step.
+    from clipsai.filesys.json_file import JSONFile
+    from clipsai.transcribe.transcription import Transcription
+
+    cache = (DOWNLOADS / video_id / f"transcript.{whisper_model}.json").resolve()
+    transcription = None
+    if cache.exists():
+        try:
+            transcription = Transcription(JSONFile(str(cache)))
+            log("using saved transcript ...")
+        except Exception:
+            transcription = None
+    if transcription is None:
+        log(f"transcribing with whisperx ({whisper_model}) ...")
+        transcriber = Transcriber(model_size=whisper_model)
+        transcription = transcriber.transcribe(audio_file_path=str(src))
+        try:
+            transcription.store_as_json_file(str(cache))
+        except Exception as e:  # caching is a bonus; never fail the run over it
+            log(f"could not save transcript ({e})")
+        # Free the speech model before the clip finder loads its own big model;
+        # holding both at once can crash PCs with little memory.
+        del transcriber
+        import gc
+
+        gc.collect()
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
     log("finding clips ...")
+    _use_safe_text_embedder()
     found = ClipFinder().find_clips(transcription=transcription)
     # ClipFinder returns every topic segment; keep the ones that fit a short-form window,
     # longest-first within the window, then restore chronological order.
     usable = [c for c in found if min_seconds <= (c.end_time - c.start_time) <= max_seconds]
     usable.sort(key=lambda c: c.end_time - c.start_time, reverse=True)
-    chosen = sorted(usable[:max_clips], key=lambda c: c.start_time)
+    picked = []  # longest first, skipping any that overlap one already picked
+    for c in usable:
+        if len(picked) >= max_clips:
+            break
+        if all(c.end_time <= p.start_time or c.start_time >= p.end_time for p in picked):
+            picked.append(c)
+    chosen = sorted(picked, key=lambda c: c.start_time)
     if not chosen:
         raise SystemExit(
             f"ClipsAI found {len(found)} speech segment(s) but none between {min_seconds:g}s and {max_seconds:g}s. "

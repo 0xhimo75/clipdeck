@@ -34,7 +34,9 @@ quit Docker Desktop (tray icon -> Quit), wait 10 seconds, then double-click `Cli
 | Download fails, "Sign in to confirm you're not a bot" or "Requested format is not available" | YouTube changed something; update the downloader (below). |
 | Download fails, mentions "JavaScript runtime" | Node.js is missing or not on PATH. `winget install --id OpenJS.NodeJS.LTS -e`, reopen the window. |
 | "ffmpeg not found" | `winget install --id Gyan.FFmpeg -e`, reopen the window. |
-| Find clips: "CUDA out of memory" | Edit the lane, set transcription quality to `small` or `base`. Close games or other GPU apps. |
+| Download sits on "Starting" for many minutes | Slow connection to YouTube's video servers. It now waits and retries on its own; give it time. If it fails, click Run again: it picks up where it stopped. |
+| Find clips: "CUDA out of memory" | Usually handled on its own now: it switches to the processor and says so (slower, still works). If it still fails, edit the lane, set transcription quality to `base`, and close games or other GPU apps. |
+| Find clips: "it crashed (memory access error)" or "the PC ran out of memory" | The PC is short on memory. Close Chrome tabs and other big apps, then click Run again. The transcript is saved, so the retry skips the slow part. |
 | Find clips is very slow | No NVIDIA GPU, so it runs on the CPU. Use `tiny` or `base`. |
 | Find clips: "found N speech segment(s) but none between ..." | The video has little talking (music, cartoons, gameplay), or its talking sections are shorter or longer than the lane's range. Use a talking-heavy video, or widen Shortest/Longest clip in lane Settings (for example 5 to 120). |
 | Clips start or end mid-sentence | Known limitation: the clip finder cuts at topic changes, not perfectly at sentence boundaries. Trim in an editor if needed. |

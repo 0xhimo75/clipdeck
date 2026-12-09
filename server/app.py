@@ -145,7 +145,11 @@ _SCRUB = [
 
 
 _NOISE = re.compile(r"Warning|warnings\.warn|^\s|^\[nltk_data\]|To support symlinks|Model was trained with|"
-                    r"Detected language|No language specified|It can be re-enabled|See https://")
+                    r"Detected language|No language specified|It can be re-enabled|See https://|"
+                    r"Lightning automatically upgraded|Bad things might happen|import pynvml|>>> ")
+# Windows exit codes for crashes that print nothing, so the lane can say what happened.
+_CRASH = {3221225477: "it crashed (memory access error)", 3221225725: "it crashed (stack overflow)",
+          3221226505: "it crashed (internal error)", 3221225495: "the PC ran out of memory"}
 
 
 def scrub(text: str | None) -> str | None:
@@ -192,8 +196,14 @@ def run_stage(job: dict, key: str, args: list[str], extra_env: dict | None = Non
         raise RuntimeError("cancelled")
     if rc != 0:
         # Skip library warnings and indented traceback lines so the real reason (usually the last line) is shown.
-        tail = [l for l in out if not l.startswith("[pipeline]") and not _NOISE.search(l)][-2:] or out[-3:]
-        raise RuntimeError(" | ".join(tail)[:400] or f"pipeline exited with code {rc}")
+        tail = [l for l in out if not l.startswith("[pipeline]") and not _NOISE.search(l)]
+        last_step = next((l for l in reversed(out) if l.startswith("[pipeline]")), "")
+        if tail and out and out[-1] in tail[-2:]:
+            raise RuntimeError(" | ".join(tail[-2:])[:400])
+        # The process died without printing an error (a native crash or being killed).
+        why = _CRASH.get(rc & 0xFFFFFFFF, f"it stopped unexpectedly (exit code {rc})")
+        step = last_step[10:].strip(" .") if last_step else args[0]
+        raise RuntimeError(f"While {step}, {why}. Click Run again; if it repeats, open Log.")
     return out
 
 
