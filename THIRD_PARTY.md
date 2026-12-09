@@ -1,6 +1,6 @@
 # Third-party components
 
-Clipdeck is licensed under the GNU AGPL-3.0 (see `LICENSE`). It orchestrates the open-source projects below, which keep their own licences.
+Clipdeck is licensed under the PolyForm Noncommercial License 1.0.0 (see `LICENSE`). It orchestrates the open-source projects below, which keep their own, different licences.
 They are not included in this repository; you install them separately.
 
 | Component | Role | Licence | Source |

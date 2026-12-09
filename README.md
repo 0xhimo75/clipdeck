@@ -91,6 +91,12 @@ point `POSTIZ_SETTINGS_FILE` at it.
 
 ## License
 
-Copyright (c) 2026 0xhimo75. Licensed under the GNU Affero General Public License v3.0 (see `LICENSE`).
-You may use, modify and share Clipdeck, including commercially, but any modified version you distribute or run as a service
-for others must also be released under the AGPL-3.0 with its source code. Credits for the components it runs are in `THIRD_PARTY.md`.
+Copyright (c) 2026 0xhimo75. Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
+
+Clipdeck is **source-available**: the code is public and free to use, study, modify and share for personal, hobby,
+research and other noncommercial purposes. You may not sell it, resell it, host it as a paid service, or use it as part of
+a commercial product or business. (It is not "open source" in the strict OSI sense, because that definition does not allow
+restricting commercial use.) For commercial use, contact the author through the GitHub profile
+[0xhimo75](https://github.com/0xhimo75) to arrange a separate licence.
+
+The components Clipdeck runs are separate projects with their own licences; see `THIRD_PARTY.md`.
