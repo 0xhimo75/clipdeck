@@ -27,10 +27,14 @@ yet. Treat this as a working prototype.
 
 ## Daily use
 
+Double-click `Clipdeck.bat`, or run:
+
 ```powershell
 cd <path-to-this-folder>
 .\start.ps1        # starts Docker (if needed), the publisher, and the app at http://localhost:8800
 ```
+
+First time? Follow `SETUP-YOUTUBE.md` to connect your channels.
 
 Each **lane** is one channel with its own settings. Paste a video link and press Run lane. Lanes run in parallel, but clip
 finding is queued one at a time because of the GPU. `Clips` previews the result, `Log` shows the raw output, `Stop` cancels.
