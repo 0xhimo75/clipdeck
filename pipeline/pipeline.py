@@ -336,6 +336,52 @@ class Postiz:
         return self._check(self.s.post(f"{self.base}/posts", json=body, timeout=60))
 
 
+def ai_title(item: dict) -> str | None:
+    """A catchy Shorts title written by Google's Gemini from the clip's transcript.
+
+    Needs GEMINI_API_KEY in pipeline/.env (free at aistudio.google.com/apikey). Returns
+    None when there is no key or the call fails, so the caller falls back to clip_title.
+    """
+    key = env("GEMINI_API_KEY")
+    if not key:
+        return None
+    import requests
+
+    model = env("GEMINI_MODEL") or "gemini-flash-lite-latest"
+    prompt = (
+        "Write ONE title for a YouTube Short made from this clip.\n"
+        "Rules: under 70 characters; catchy and curiosity-driven but true to the clip; "
+        "plain words a viewer understands without context; at most one emoji; "
+        "no hashtags, no quotation marks, no 'clip' or 'part' numbering. "
+        "Reply with the title only.\n\n"
+        f"Original video: {item.get('source_title', '')}\n"
+        f"What is said in the clip: {(item.get('text') or '')[:2500]}"
+    )
+    try:
+        r = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+            json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.9, "maxOutputTokens": 400},
+            },
+            timeout=30,
+        )
+        if not r.ok:
+            log(f"AI title skipped (Google said {r.status_code}: {r.text[:120]})")
+            return None
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    except Exception as e:
+        log(f"AI title skipped ({str(e)[:120]})")
+        return None
+    title = text.strip().splitlines()[0].strip().strip('"\'â€œâ€â€˜â€™*').replace("<", "").replace(">", "")
+    title = re.sub(r"\s*#\S+", "", title).strip()
+    if not 3 <= len(title) <= 100:
+        return None
+    log(f"AI title: {title}")
+    return title
+
+
 _FILLER = re.compile(
     r"^(?:(?:so|um+|uh+|and|but|like|okay|ok|yeah|yes|well|oh|alright|right|now|you know|i mean)\b[\s,.!?-]*)+",
     re.IGNORECASE,
@@ -428,7 +474,7 @@ def stage_post(
         caption = clip_caption(item, caption_template)
         if item["file"].endswith("_vertical.mp4") and "#shorts" not in caption.lower():
             caption = f"{caption}\n\n#Shorts"
-        title = clip_title(item, i)
+        title = ai_title(item) or clip_title(item, i)
         when = t0 + dt.timedelta(hours=interval_hours * i) if mode == "schedule" else dt.datetime.now(dt.timezone.utc)
 
         posts = []
