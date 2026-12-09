@@ -67,7 +67,9 @@ Say "3/5  Building the Python environment (large download the first time, about 
 if (-not (Test-Path "$root\.venv\Scripts\python.exe")) { py -3.12 -m venv "$root\.venv" }
 $py = "$root\.venv\Scripts\python.exe"
 & $py -m pip install --quiet --upgrade pip
-& $py -m pip install -r "$root\pipeline\requirements.lock.txt" --extra-index-url https://download.pytorch.org/whl/cu121
+# --no-deps: install the frozen list exactly. It contains two known, harmless version mismatches (av, tokenizers under
+# faster-whisper) that the working setup has always had; letting pip re-resolve would refuse them.
+& $py -m pip install --no-deps -r "$root\pipeline\requirements.lock.txt" --extra-index-url https://download.pytorch.org/whl/cu121
 if ($LASTEXITCODE -ne 0) { Bad "Installing the dependency list failed (see the messages above)."; exit 1 }
 & $py -m pip install --no-deps "$root\repos\yt-dlp" "$root\repos\clipsai" "$root\repos\whisperx"
 if ($LASTEXITCODE -ne 0) { Bad "Installing the three tools failed (see the messages above)."; exit 1 }
