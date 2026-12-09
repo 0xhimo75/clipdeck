@@ -22,8 +22,14 @@ yet. Treat this as a working prototype.
 | `ui/prototype/` | Design mock-ups |
 | `pipeline/pipeline.py` | The three stages, each also runnable from the command line |
 | `postiz/` | Docker compose file for the publisher service (see `THIRD_PARTY.md`) |
-| `start.ps1` | Starts Docker, the publisher service and the app |
-| `THIRD_PARTY.md` | Credits, licences and how to install the underlying components |
+| `start.ps1`, `Clipdeck.bat` | Start Docker, the publisher service and the app |
+| `setup.ps1` | One-time installer for a new PC |
+| `START-HERE.md` | Daily use, checklists, backups |
+| `SETUP-YOUTUBE.md` | Connecting YouTube channels |
+| `INSTALL-NEW-PC.md` | Installing on another computer |
+| `TROUBLESHOOTING.md` | Fixes for common problems |
+| `ARCHITECTURE.md` | Technical briefing for maintainers |
+| `THIRD_PARTY.md` | Credits, licences and pinned versions of the underlying components |
 
 ## Daily use
 
@@ -42,9 +48,9 @@ Lanes are saved in `data/lanes.json`.
 
 ## Setup
 
-1. Install the underlying components (see `THIRD_PARTY.md`), then copy `pipeline/.env.example` to `pipeline/.env` and
-   `postiz/.env.example` to `postiz/.env`.
-2. Start the publisher: `cd postiz; docker compose up -d`, open http://localhost:4007 and create the first account.
+1. Install Docker Desktop, then run `powershell -ExecutionPolicy Bypass -File .\setup.ps1 -InstallPrereqs`
+   (full walkthrough: `INSTALL-NEW-PC.md`). It installs the components at their tested versions and creates the settings files.
+2. Start with `Clipdeck.bat`, open http://localhost:4007/auth and create the first account.
    Registration is then closed in the compose file; reopen it only if you need a second account.
 3. Create an API key in the publisher's settings (Agents / Dev) and put it in `pipeline/.env`.
 4. Connect your channels (below), then add one lane per channel in Clipdeck.

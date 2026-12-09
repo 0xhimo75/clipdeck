@@ -1,0 +1,69 @@
+# Troubleshooting
+
+Start here when something is not working. Most problems are fixed by **restarting in order**: close the Clipdeck window,
+quit Docker Desktop (tray icon -> Quit), wait 10 seconds, then double-click `Clipdeck.bat`.
+
+## Where to look
+
+| What | Where |
+|---|---|
+| Why a lane failed | Click **Log** on that lane in Clipdeck |
+| Full job logs | `data\logs\<job id>.log` |
+| App window messages | The black Clipdeck window |
+| Publisher service logs | PowerShell: `docker logs postiz --tail 50` |
+| Which services are running | PowerShell: `docker ps -a` (all 7 should say "Up") |
+
+## Starting up
+
+| Problem | Fix |
+|---|---|
+| `Clipdeck.bat` flashes and closes | Run `powershell -ExecutionPolicy Bypass -File .\start.ps1` in PowerShell to see the error. |
+| "Docker did not start" | Open Docker Desktop yourself, wait for **Engine running**, run `Clipdeck.bat` again. |
+| Docker: "Virtual Machine Platform is not enabled" / "WSL" errors | Admin PowerShell: `wsl --install`, then restart the PC. |
+| Docker: "virtualization is disabled" | Turn on Intel VT-x / AMD SVM in the BIOS/UEFI. |
+| Browser shows "This site can't be reached" on :8800 | The black window is closed or crashed. Start `Clipdeck.bat` again. |
+| "Address already in use" / port 8800 busy | Another Clipdeck window is already open. Close the extra one. |
+| Pill says **Publisher offline** | Wait two minutes after starting. Still offline: `cd postiz; docker compose up -d`, wait a minute, refresh. Still offline: `docker restart postiz`, wait a minute. |
+| `docker ps -a` shows `temporal` "Exited" | `cd postiz; docker compose up -d` (it restarts itself now, but this forces it). |
+| C: drive full | Docker images live in its disk image; move it in Docker Desktop -> Settings -> Resources -> Advanced. Delete `.cache\pip` in the project to free ~5 GB. |
+
+## Running a lane
+
+| Problem | Fix |
+|---|---|
+| Download fails, "Sign in to confirm you're not a bot" or "Requested format is not available" | YouTube changed something; update the downloader (below). |
+| Download fails, mentions "JavaScript runtime" | Node.js is missing or not on PATH. `winget install --id OpenJS.NodeJS.LTS -e`, reopen the window. |
+| "ffmpeg not found" | `winget install --id Gyan.FFmpeg -e`, reopen the window. |
+| Find clips: "CUDA out of memory" | Edit the lane, set transcription quality to `small` or `base`. Close games or other GPU apps. |
+| Find clips is very slow | No NVIDIA GPU, so it runs on the CPU. Use `tiny` or `base`. |
+| Find clips: "0 clips" | Video too short or no speech. Lower the minimum clip length in the lane. |
+| Clips start or end mid-sentence | Known limitation: the clip finder cuts at topic changes, not perfectly at sentence boundaries. Trim in an editor if needed. |
+| Vertical (9:16) fails with "401" / "gated repo" | HF_TOKEN missing or wrong, or the model terms were not accepted (see SETUP-YOUTUBE.md, Optional: vertical). |
+| Queue posts: "no channels" / "unknown channel" | The lane's channel was disconnected or removed. Edit the lane and pick the channel again. |
+| Queue posts: 401 / "Unauthorized" | The API key in `pipeline\.env` is wrong or was regenerated. Paste the current key (publisher Settings -> Agents / Dev). |
+| Lane stuck on "Waiting for GPU" | Another lane is clipping; they queue one at a time on purpose. |
+
+### Updating the downloader
+
+YouTube changes often, and the downloader needs updates every few weeks. In PowerShell in the project folder:
+
+```powershell
+git -C repos\yt-dlp checkout master
+git -C repos\yt-dlp pull
+.\.venv\Scripts\python.exe -m pip install --upgrade ".\repos\yt-dlp[default]"
+```
+
+Only this component should be updated this way. Leave the others at their tested versions.
+
+## Google and YouTube
+
+| Problem | Fix |
+|---|---|
+| Google says **redirect_uri_mismatch** | The redirect URI in Google Cloud must be exactly `http://localhost:4007/integrations/social/youtube` (http, not https; no trailing slash). |
+| Google says **access_denied** / "has not completed the Google verification process" | That Google account is not a **Test user**. Add it at console.cloud.google.com/auth/audience. |
+| "Google hasn't verified this app" | Normal for your own app. Click **Advanced -> Go to clipdeck (unsafe)**. |
+| Adding YouTube in the publisher does nothing / errors | `postiz\.env` is missing the client ID/secret, or you did not run `cd postiz; docker compose up -d` after saving it. |
+| Wrong channel got connected | In Google's chooser, brand channels are listed separately. Remove the channel in the publisher and add it again, choosing carefully. |
+| Channels disconnect about once a week | The consent screen is still in Testing. Set it to **In production** (SETUP-YOUTUBE.md, step 8), then reconnect. |
+| Uploads are always **private** | Unaudited API projects can only upload private videos. Make them public in YouTube Studio, or apply for the YouTube API audit. |
+| "quotaExceeded" | Daily API limit reached (about 6 uploads). Wait until the next day (resets at midnight Pacific time) or request more quota in Google Cloud. |

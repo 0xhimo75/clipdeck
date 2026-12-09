@@ -43,16 +43,17 @@ if ($need.Count -gt 0) {
 
 # ---------------------------------------------------------------- 2. the three tools, at the tested versions
 Say "2/5  Getting the three tools at the tested versions"
+# (The publisher runs from its Docker image, so its source code is not needed here.)
 $repos = @(
-    @{dir="yt-dlp";     url="https://github.com/yt-dlp/yt-dlp";            ref="da452a5"},
-    @{dir="clipsai";    url="https://github.com/ClipsAI/clipsai";          ref="8e73c8a"},
-    @{dir="postiz-app"; url="https://github.com/gitroomhq/postiz-app";     ref="6086870"},
-    @{dir="whisperx";   url="https://github.com/m-bain/whisperX";          ref="v3.2.0"}
+    @{dir="yt-dlp";   url="https://github.com/yt-dlp/yt-dlp";   ref="da452a5"},
+    @{dir="clipsai";  url="https://github.com/ClipsAI/clipsai"; ref="8e73c8a"},
+    @{dir="whisperx"; url="https://github.com/m-bain/whisperX"; ref="v3.2.0"}
 )
 New-Item -ItemType Directory -Force "$root\repos" | Out-Null
 foreach ($r in $repos) {
     $d = "$root\repos\$($r.dir)"
-    if (-not (Test-Path "$d\.git")) { git clone --quiet $r.url $d }
+    # --filter=blob:none downloads file contents only for the version we use, which keeps this fast.
+    if (-not (Test-Path "$d\.git")) { git clone --quiet --filter=blob:none $r.url $d }
     git -C $d checkout --quiet $r.ref
     if ($LASTEXITCODE -eq 0) { Ok "$($r.dir) at $($r.ref)" } else { Bad "$($r.dir): could not check out $($r.ref)"; exit 1 }
 }

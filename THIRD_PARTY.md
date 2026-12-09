@@ -14,7 +14,8 @@ Postiz is run as its own service through `postiz/docker-compose.yml` and is not 
 
 ## Install
 
-Clone the components at the commits this project was tested with:
+`setup.ps1` does all of this automatically. The manual equivalent, cloning the components at the commits this project was
+tested with (the Postiz clone is only for reading its source; Postiz itself runs from its Docker image):
 
 ```powershell
 git clone https://github.com/yt-dlp/yt-dlp repos/yt-dlp;            git -C repos/yt-dlp checkout da452a5
