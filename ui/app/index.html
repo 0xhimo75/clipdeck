@@ -258,7 +258,7 @@ function openEdit(L){
     field('Hours between posts (schedule)',inp('interval_hours','number',{min:'0.5',max:'168',step:'0.5'})),
     field('YouTube visibility',sel('visibility',[['private','Private'],['unlisted','Unlisted'],['public','Public']])),
     field('Caption template',inp('caption','text',{maxlength:'500'})),
-    h('label',{'class':'chk full'},[f.vertical,'Vertical 9:16 crop (needs a HuggingFace token, see README)'])
+    h('label',{'class':'chk full'},[f.vertical,'Vertical 9:16 for YouTube Shorts, Reels and TikTok (recommended)'])
   ]);
   var save=h('button',{text:'Save lane'}),cancel=h('button',{'class':'ghost',text:'Cancel'}),acts=[cancel];
   if(L){acts.unshift(h('button',{'class':'danger',text:'Delete lane',on:{click:function(){if(!confirm('Delete lane '+L.name+'?'))return;api('DELETE','/api/lanes/'+L.id).then(function(){close('m-edit');poll();}).catch(function(e){msg.textContent=e.message;});}}}));}

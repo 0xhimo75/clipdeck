@@ -90,6 +90,23 @@ def _use_safe_text_embedder() -> None:
     clipfinder.TextEmbedder = SafeTextEmbedder
 
 
+def blur_vertical(src: Path, dst: Path) -> None:
+    """Make a 1080x1920 vertical video: the full frame in the middle, a blurred zoomed copy behind it."""
+    import subprocess
+
+    vf = (
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
+        "boxblur=luma_radius=40:luma_power=2,eq=brightness=-0.08[bg];"
+        "[0:v]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]"
+    )
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-filter_complex", vf, "-map", "[v]",
+           "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "copy",
+           "-movflags", "+faststart", str(dst)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"making the vertical version failed: {r.stderr.strip()[-300:]}")
+
+
 # --------------------------------------------------------------------------- stage 1: yt-dlp
 def stage_download(url: str, cookies_from_browser: str | None = None) -> str:
     import yt_dlp
@@ -235,12 +252,9 @@ def stage_clip(
             "(lane Settings, or --min-seconds/--max-seconds)"
         )
 
+    # Vertical (YouTube Shorts / Reels / TikTok): with HF_TOKEN, an AI crop that follows the
+    # speaker; without it, the whole frame centred on a blurred copy of itself (no token needed).
     token = env("HF_TOKEN")
-    if vertical and not token:
-        raise SystemExit(
-            "--vertical needs HF_TOKEN (HuggingFace token with access to pyannote/segmentation-3.0 "
-            "and pyannote/speaker-diarization-3.1)"
-        )
 
     editor = MediaEditor()
     full = AudioVideoFile(str(src))
@@ -259,15 +273,23 @@ def stage_clip(
         )
         final = path
         if vertical:
-            crops = resize(video_file_path=str(path), pyannote_auth_token=token, aspect_ratio=(9, 16))
             vpath = out_dir / f"clip_{i:02d}_vertical.mp4"
-            editor.resize_video(
-                original_video_file=VideoFile(str(path)),
-                resized_video_file_path=str(vpath),
-                width=crops.crop_width,
-                height=crops.crop_height,
-                segments=crops.to_dict()["segments"],
-            )
+            done = False
+            if token:
+                try:
+                    crops = resize(video_file_path=str(path), pyannote_auth_token=token, aspect_ratio=(9, 16))
+                    editor.resize_video(
+                        original_video_file=VideoFile(str(path)),
+                        resized_video_file_path=str(vpath),
+                        width=crops.crop_width,
+                        height=crops.crop_height,
+                        segments=crops.to_dict()["segments"],
+                    )
+                    done = True
+                except Exception as e:  # fall back rather than lose the clip
+                    log(f"speaker-following crop failed ({str(e)[:120]}), using the blurred layout ...")
+            if not done:
+                blur_vertical(path, vpath)
             final = vpath
         text = (transcription.text or "")[clip.start_char : clip.end_char].strip()
         manifest.append(
@@ -404,6 +426,8 @@ def stage_post(
         log(f"uploading {clip_path.name} ({clip_path.stat().st_size / 1e6:.1f} MB) ...")
         media = client.upload(clip_path)
         caption = clip_caption(item, caption_template)
+        if item["file"].endswith("_vertical.mp4") and "#shorts" not in caption.lower():
+            caption = f"{caption}\n\n#Shorts"
         title = clip_title(item, i)
         when = t0 + dt.timedelta(hours=interval_hours * i) if mode == "schedule" else dt.datetime.now(dt.timezone.utc)
 
