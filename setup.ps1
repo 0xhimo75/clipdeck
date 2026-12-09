@@ -71,8 +71,11 @@ $py = "$root\.venv\Scripts\python.exe"
 # faster-whisper) that the working setup has always had; letting pip re-resolve would refuse them.
 & $py -m pip install --no-deps -r "$root\pipeline\requirements.lock.txt" --extra-index-url https://download.pytorch.org/whl/cu121
 if ($LASTEXITCODE -ne 0) { Bad "Installing the dependency list failed (see the messages above)."; exit 1 }
-& $py -m pip install --no-deps "$root\repos\yt-dlp" "$root\repos\clipsai" "$root\repos\whisperx"
-if ($LASTEXITCODE -ne 0) { Bad "Installing the three tools failed (see the messages above)."; exit 1 }
+& $py -m pip install --no-deps "$root\repos\yt-dlp" "$root\repos\clipsai"
+if ($LASTEXITCODE -ne 0) { Bad "Installing the downloader / clip finder failed (see the messages above)."; exit 1 }
+# whisperX's setup.py needs pkg_resources, which the newest setuptools removed, so build it with the pinned one.
+& $py -m pip install --no-deps --no-build-isolation "$root\repos\whisperx"
+if ($LASTEXITCODE -ne 0) { Bad "Installing the transcriber failed (see the messages above)."; exit 1 }
 Ok "Python environment ready"
 
 # ---------------------------------------------------------------- 4. settings files
@@ -84,8 +87,9 @@ New-Item -ItemType Directory -Force "$root\data", "$root\downloads", "$root\clip
 
 # ---------------------------------------------------------------- 5. self-test
 Say "5/5  Self-test"
-$test = "import yt_dlp, clipsai, whisperx, torch, fastapi; print('imports ok; GPU available:', torch.cuda.is_available())"
-& $py -I -c $test
+# Load the tools the same way the app does (pipeline.py swaps in a stand-in for libmagic, which Windows lacks).
+$test = "import sys; sys.path.insert(0, r'$root\pipeline'); import pipeline; pipeline._ensure_magic(); import yt_dlp, clipsai, whisperx, torch, fastapi, uvicorn; print('imports ok; GPU available:', torch.cuda.is_available())"
+& $py -I -W ignore -c $test
 if ($LASTEXITCODE -eq 0) { Ok "All tools load" } else { Bad "A tool failed to load; read the error above."; exit 1 }
 & $py "$root\pipeline\pipeline.py" --help *> $null
 if ($LASTEXITCODE -eq 0) { Ok "Pipeline script runs" } else { Bad "Pipeline script failed to start."; exit 1 }
