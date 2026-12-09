@@ -314,6 +314,37 @@ class Postiz:
         return self._check(self.s.post(f"{self.base}/posts", json=body, timeout=60))
 
 
+_FILLER = re.compile(
+    r"^(?:(?:so|um+|uh+|and|but|like|okay|ok|yeah|yes|well|oh|alright|right|now|you know|i mean)\b[\s,.!?-]*)+",
+    re.IGNORECASE,
+)
+
+
+def clip_title(item: dict, index: int) -> str:
+    """A title made from what is said in the clip: its catchiest early sentence.
+
+    Prefers a short question or exclamation from the first few sentences, otherwise
+    the first sentence with some substance. Falls back to the source title.
+    """
+    text = re.sub(r"\s+", " ", item.get("text") or "").strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+    cleaned = []
+    for s in sentences[:6]:
+        s = _FILLER.sub("", s).strip(" ,-")
+        if len(s.split()) >= 4:
+            cleaned.append(s)
+    hook = next((s for s in cleaned[:3] if s[-1] in "?!" and len(s.split()) <= 14), None)
+    hook = hook or (cleaned[0] if cleaned else "")
+    if not hook:
+        return f"{item.get('source_title', 'Clip')} (clip {index + 1})"[:100]
+    hook = hook.replace("<", "").replace(">", "")  # YouTube rejects angle brackets in titles
+    if len(hook) > 90:
+        hook = hook[:90].rsplit(" ", 1)[0].rstrip(" ,;:-") + "..."
+    elif hook.endswith("."):
+        hook = hook[:-1]  # titles read better without a full stop
+    return hook[0].upper() + hook[1:]
+
+
 def default_settings(identifier: str, title: str) -> dict:
     """Per-channel settings Postiz validates. Override/extend via POSTIZ_SETTINGS_FILE."""
     settings: dict = {"__type": identifier}
@@ -373,7 +404,7 @@ def stage_post(
         log(f"uploading {clip_path.name} ({clip_path.stat().st_size / 1e6:.1f} MB) ...")
         media = client.upload(clip_path)
         caption = clip_caption(item, caption_template)
-        title = f"{item['source_title']} (clip {i + 1})"
+        title = clip_title(item, i)
         when = t0 + dt.timedelta(hours=interval_hours * i) if mode == "schedule" else dt.datetime.now(dt.timezone.utc)
 
         posts = []
