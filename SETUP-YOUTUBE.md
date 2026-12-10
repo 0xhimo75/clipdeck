@@ -40,7 +40,7 @@ Use the Google account that owns your channels. Open each link in order.
 ## 2. Connect each channel
 
 1. In Clipdeck click **Manage channels** (top right). First visit: log in to the publisher with the account you created.
-2. **Add channel** -> **YouTube** -> sign in -> in Google's chooser **pick the channel you want** (brand channels are listed separately) -> allow.
+2. **Add channel** -> **YouTube** -> in Google's sign-in click **Use another account** if the right one isn't listed -> sign in -> if Google says the app isn't verified: **Advanced** -> **Go to clipdeck (unsafe)** (it's your own app) -> **pick the channel you want** (brand channels are listed separately) -> tick **every** permission box -> **Continue**.
 3. Repeat for each channel. Back in Clipdeck the pill shows how many are connected.
 
 ## 3. Make a lane and run a safe test
@@ -53,8 +53,8 @@ Use the Google account that owns your channels. Open each link in order.
 
 ## Limits you will hit
 
-- **Private uploads only** until Google audits your API project (search "YouTube API Services audit"). Until then, flip clips to public in YouTube Studio.
-- **About 6 uploads a day** across all channels on the default quota.
+- Google can keep uploads from a new, unaudited project **private** (search "YouTube API Services audit"). If a Short shows as private in YouTube Studio, flip it to public there. (On the first install they went out public.)
+- **Daily upload limit** per Google Cloud project, shared by every channel connected through it. Google's pages disagree on the size (somewhere between about 6 and 100 uploads a day). 2 channels at one Short every 8 hours = 6 a day, which fits either way. The limit resets at midnight US Pacific time (1 pm in Pakistan).
 - Unverified-app tokens can still expire; if a channel shows "disconnected", just reconnect it.
 - Only post content you own or have permission to use. Re-uploading other people's videos can get your channels struck.
 
