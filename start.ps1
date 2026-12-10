@@ -6,7 +6,7 @@ $root = $PSScriptRoot
 # Already running (for example started at sign-in)? Just open it.
 try {
     Invoke-WebRequest "http://127.0.0.1:8800/api/state" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop | Out-Null
-    Write-Host "Clipdeck is already running."
+    Write-Host "Clipdeck is already running (minimized in the taskbar). Opening it in your browser."
     if (-not $Auto) { Start-Process "http://localhost:8800" }
     exit 0
 } catch { }
@@ -50,4 +50,5 @@ if (-not (Wait-Publisher 90)) {
 
 Write-Host "Starting Clipdeck on http://localhost:8800 (close this window or press Ctrl+C to stop the app)"
 if (-not $Auto) { Start-Job { Start-Sleep 4; Start-Process "http://localhost:8800" } | Out-Null }
-& "$root\.venv\Scripts\python.exe" -m uvicorn app:app --app-dir "$root\server" --host 127.0.0.1 --port 8800
+# --no-access-log: the open Clipdeck page asks for its status every few seconds; don't print each request.
+& "$root\.venv\Scripts\python.exe" -m uvicorn app:app --app-dir "$root\server" --host 127.0.0.1 --port 8800 --no-access-log
