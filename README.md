@@ -95,6 +95,10 @@ point `POSTIZ_SETTINGS_FILE` at it.
 - `--vertical` (9:16 crops) needs a HuggingFace token and downloads models on first use.
 - GPU: tested on an RTX 3050 Ti (4 GB). The `small` transcription model is the safe default; `medium` may run out of VRAM.
 
+## Privacy
+
+Clipdeck runs entirely on your own computer and sends nothing to its authors. See [PRIVACY.md](PRIVACY.md).
+
 ## License
 
 Copyright (c) 2026 0xhimo75. Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE).
