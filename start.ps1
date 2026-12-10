@@ -1,5 +1,15 @@
 # One-click start: Docker engine -> publisher stack -> Clipdeck API/UI on http://localhost:8800
+# -Auto: used by the sign-in shortcut (autostart.ps1): no browser tab, keeps going even if Docker is slow.
+param([switch]$Auto)
 $root = $PSScriptRoot
+
+# Already running (for example started at sign-in)? Just open it.
+try {
+    Invoke-WebRequest "http://127.0.0.1:8800/api/state" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop | Out-Null
+    Write-Host "Clipdeck is already running."
+    if (-not $Auto) { Start-Process "http://localhost:8800" }
+    exit 0
+} catch { }
 $env:PATH += ";$env:LOCALAPPDATA\Programs\DockerDesktop\resources\bin"
 $env:TEMP = "$root\.cache\tmp"; $env:TMP = $env:TEMP; $env:HF_HOME = "$root\.cache\hf"
 New-Item -ItemType Directory -Force "$root\.cache\tmp" | Out-Null
@@ -12,7 +22,8 @@ if (-not (Test-Docker)) {
     Start-Process "$env:LOCALAPPDATA\Programs\DockerDesktop\Docker Desktop.exe"
     $up = $false
     for ($i = 0; $i -lt 60 -and -not $up; $i++) { Start-Sleep 3; $up = Test-Docker }
-    if (-not $up) { Write-Host "Docker did not start. Open Docker Desktop manually, wait for 'Engine running', then run this again." -ForegroundColor Red; exit 1 }
+    if (-not $up -and -not $Auto) { Write-Host "Docker did not start. Open Docker Desktop manually, wait for 'Engine running', then run this again." -ForegroundColor Red; exit 1 }
+    if (-not $up) { Write-Host "Docker is slow to start; Clipdeck starts anyway and keeps retrying." -ForegroundColor Yellow }
 }
 
 Write-Host "Starting the publisher..."
@@ -38,5 +49,5 @@ if (-not (Wait-Publisher 90)) {
 }
 
 Write-Host "Starting Clipdeck on http://localhost:8800 (close this window or press Ctrl+C to stop the app)"
-Start-Job { Start-Sleep 4; Start-Process "http://localhost:8800" } | Out-Null
+if (-not $Auto) { Start-Job { Start-Sleep 4; Start-Process "http://localhost:8800" } | Out-Null }
 & "$root\.venv\Scripts\python.exe" -m uvicorn app:app --app-dir "$root\server" --host 127.0.0.1 --port 8800

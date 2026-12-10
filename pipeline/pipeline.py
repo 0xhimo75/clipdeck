@@ -12,17 +12,22 @@ Each stage reads what the previous one wrote, so they can be run on their own:
     python pipeline.py clip  <video_id> [--vertical] [--max-clips N]
     python pipeline.py post  <video_id> [--mode draft|schedule|now]
     python pipeline.py channels                  # list Postiz channels + their ids
+    python pipeline.py queue                     # Shorts waiting to be posted
+    python pipeline.py send-due                  # post the ones whose time has come
 
 Configuration comes from pipeline/.env (see .env.example) or the process environment.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import json
 import os
 import re
 import sys
+import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -446,6 +451,211 @@ def clip_caption(item: dict, template: str) -> str:
     return template.format(snippet=snippet, source_title=item["source_title"], source_url=item["source_url"]).strip()
 
 
+def _client() -> Postiz:
+    key, base = env("POSTIZ_API_KEY"), env("POSTIZ_URL", "http://localhost:4007/api")
+    if not key:
+        raise SystemExit("POSTIZ_API_KEY is not set (Postiz > Settings > Developers > Public API)")
+    return Postiz(base, key)
+
+
+def _overrides() -> dict:
+    sf = env("POSTIZ_SETTINGS_FILE")
+    return json.loads(Path(sf).read_text(encoding="utf-8")) if sf else {}
+
+
+def _publish(client: Postiz, channels: dict, cids: list[str], clip_path: Path, title: str, caption: str,
+             mode: str, when: dt.datetime, visibility: str | None = None) -> dict:
+    """Upload one clip and create one post (draft / schedule / now) on the given channels."""
+    log(f"uploading {clip_path.name} ({clip_path.stat().st_size / 1e6:.1f} MB) ...")
+    media = client.upload(clip_path)
+    overrides = _overrides()
+    posts = []
+    for cid in cids:
+        ident = channels[cid]["identifier"]
+        settings = default_settings(ident, title)
+        if visibility and ident.startswith("youtube"):
+            settings["type"] = visibility
+        settings.update(overrides.get(ident, {}))
+        posts.append(
+            {
+                "integration": {"id": cid},
+                "value": [{"content": caption, "image": [{"id": media["id"], "path": media["path"]}]}],
+                "settings": settings,
+            }
+        )
+    body = {
+        "type": mode,
+        "shortLink": False,
+        "date": when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
+        "tags": [],
+        "posts": posts,
+    }
+    res = client.create_post(body)
+    log(f"{mode} created for {len(cids)} channel(s), date {body['date']}: {json.dumps(res)[:200]}")
+    return res
+
+
+# --------------------------------------------------------------------------- queue
+# Scheduled Shorts wait here, not in the publisher: the publisher fires every missed post at
+# once when a sleeping laptop wakes up. Clipdeck's server calls send_due() every minute and
+# hands over one Short per channel at a time, at least QUEUE_GAP_MINUTES apart.
+QUEUE_FILE = ROOT / "data" / "queue.json"
+QUEUE_GAP_MINUTES = float(os.environ.get("QUEUE_GAP_MINUTES") or 30)
+
+
+def _utc(s: str) -> dt.datetime:
+    t = dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc)
+
+
+@contextlib.contextmanager
+def queue_lock(timeout: float = 60):
+    QUEUE_FILE.parent.mkdir(exist_ok=True)
+    lock = QUEUE_FILE.with_suffix(".lock")
+    t = time.time()
+    while True:
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > 120:  # left behind by a crash
+                    lock.unlink(missing_ok=True)
+                    continue
+            except FileNotFoundError:
+                continue
+            if time.time() - t > timeout:
+                raise SystemExit("the post queue is busy; try again")
+            time.sleep(0.2)
+    try:
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def load_queue() -> list[dict]:
+    try:
+        return json.loads(QUEUE_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_queue(q: list[dict]) -> None:
+    keep_after = _now() - dt.timedelta(days=30)  # forget old sent ones
+    q = [e for e in q if e["state"] != "posted" or _utc(e.get("posted_at") or e["due"]) > keep_after]
+    tmp = QUEUE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(q, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(QUEUE_FILE)
+
+
+def queue_summary(channel_id: str) -> dict:
+    q = [e for e in load_queue() if e["channel_id"] == channel_id]
+    waiting = sorted((e for e in q if e["state"] in ("waiting", "posting")), key=lambda e: e["due"])
+    failed = [e for e in q if e["state"] == "error"]
+    return {
+        "waiting": len(waiting),
+        "next": waiting[0]["due"] if waiting else None,
+        "next_title": waiting[0]["title"] if waiting else None,
+        "failed": len(failed),
+        "last_error": failed[-1].get("error") if failed else None,
+    }
+
+
+def send_due(gap_minutes: float = QUEUE_GAP_MINUTES) -> str:
+    """Post Shorts whose time has come, one per channel, at least gap_minutes apart.
+
+    Returns "idle" (nothing due), "sent", "failed", "waiting" (due but held by the gap) or "offline".
+    """
+    now = _now()
+    gap = dt.timedelta(minutes=gap_minutes)
+    picks: list[dict] = []
+    with queue_lock():
+        q = load_queue()
+        changed = False
+        for e in q:  # a crash mid-post: try again
+            if e["state"] == "posting" and now - _utc(e.get("started", e["due"])) > dt.timedelta(minutes=20):
+                e["state"], changed = "waiting", True
+        due = sorted((e for e in q if e["state"] == "waiting" and _utc(e["due"]) <= now), key=lambda e: e["due"])
+        seen: set[str] = set()
+        for e in due:
+            ch = e["channel_id"]
+            if ch in seen:
+                continue
+            seen.add(ch)
+            if any(x["state"] == "posting" and x["channel_id"] == ch for x in q):
+                continue
+            last = max((_utc(x["posted_at"]) for x in q if x["channel_id"] == ch and x.get("posted_at")), default=None)
+            if last and now - last < gap:
+                continue
+            e["state"], e["started"], changed = "posting", now.isoformat(), True
+            picks.append(dict(e))
+        if changed:
+            save_queue(q)
+    if not due:
+        return "idle"
+    if not picks:
+        return "waiting"
+
+    import requests
+
+    result = "sent"
+    try:
+        client = _client()
+        channels = {c["id"]: c for c in client.integrations()}
+    except (requests.ConnectionError, requests.Timeout, SystemExit) as err:
+        log(f"publisher not reachable yet, will retry: {str(err)[:150]}")
+        outcome = {e["id"]: ("waiting", None) for e in picks}
+        result = "offline"
+    else:
+        outcome = {}
+        for e in picks:
+            try:
+                ch = channels.get(e["channel_id"])
+                if not ch:
+                    raise SystemExit("channel is no longer connected in the publisher")
+                if ch.get("disabled"):
+                    raise SystemExit("channel is disabled in the publisher")
+                clip_path = CLIPS / e["video_id"] / e["file"]
+                if not clip_path.exists():
+                    raise SystemExit(f"clip file is gone: clips\\{e['video_id']}\\{e['file']}")
+                _publish(client, channels, [e["channel_id"]], clip_path, e["title"], e["caption"], "schedule",
+                         _now(), e.get("visibility"))
+                log(f"posted: {e['title']}")
+                outcome[e["id"]] = ("posted", None)
+            except (requests.ConnectionError, requests.Timeout) as err:
+                log(f"publisher dropped the connection, will retry: {str(err)[:150]}")
+                outcome[e["id"]] = ("waiting", None)
+                result = "offline"
+            except (Exception, SystemExit) as err:  # noqa: BLE001
+                log(f"could not post '{e['title']}': {str(err)[:300]}")
+                outcome[e["id"]] = ("retry", str(err)[:300])
+        if result == "sent" and not any(v[0] == "posted" for v in outcome.values()):
+            result = "failed"
+
+    with queue_lock():
+        q = load_queue()
+        for e in q:
+            if e["id"] not in outcome:
+                continue
+            state, err = outcome[e["id"]]
+            if state == "posted":
+                e["state"], e["posted_at"], e["error"] = "posted", _now().isoformat(), None
+            elif state == "retry":
+                e["attempts"] = e.get("attempts", 0) + 1
+                e["error"] = err
+                e["state"] = "error" if e["attempts"] >= 3 else "waiting"
+                if e["state"] == "waiting":  # try again a little later
+                    e["due"] = (_now() + dt.timedelta(minutes=10)).isoformat()
+            else:
+                e["state"] = "waiting"
+        save_queue(q)
+    return result
+
+
 def stage_post(
     video_id: str,
     channel_ids: list[str],
@@ -460,11 +670,7 @@ def stage_post(
         raise SystemExit(f"{manifest_path} not found - run the clip stage first")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    key, base = env("POSTIZ_API_KEY"), env("POSTIZ_URL", "http://localhost:4007/api")
-    if not key:
-        raise SystemExit("POSTIZ_API_KEY is not set (Postiz > Settings > Developers > Public API)")
-    client = Postiz(base, key)
-
+    client = _client()
     channels = {c["id"]: c for c in client.integrations()}
     wanted = channel_ids or [x for x in (env("POSTIZ_CHANNEL_IDS", "") or "").split(",") if x.strip()]
     if not wanted:
@@ -476,52 +682,40 @@ def stage_post(
     if disabled:
         raise SystemExit(f"channel(s) disabled in Postiz: {disabled}")
 
-    overrides: dict = {}
-    sf = env("POSTIZ_SETTINGS_FILE")
-    if sf:
-        overrides = json.loads(Path(sf).read_text(encoding="utf-8"))
-
-    t0 = dt.datetime.fromisoformat(start.replace("Z", "+00:00")) if start else dt.datetime.now(dt.timezone.utc)
-    if t0.tzinfo is None:
-        t0 = t0.replace(tzinfo=dt.timezone.utc)
+    t0 = _utc(start) if start else _now()
     if mode == "schedule" and not start:
         # Line up after Shorts already waiting on these channels instead of overlapping them.
-        last = client.last_queued(wanted)
+        waiting = [_utc(e["due"]) for e in load_queue()
+                   if e["channel_id"] in wanted and e["state"] in ("waiting", "posting")]
+        last = max(waiting + [t for t in [client.last_queued(wanted)] if t], default=None)
         if last and last + dt.timedelta(hours=interval_hours) > t0:
             t0 = last + dt.timedelta(hours=interval_hours)
-            log(f"channel already has posts queued until {last.isoformat()}; new ones start {t0.isoformat()}")
+            log(f"channel already has Shorts waiting until {last.isoformat()}; new ones start {t0.isoformat()}")
 
+    entries = []
     for i, item in enumerate(manifest):
         clip_path = out_dir / item["file"]
-        log(f"uploading {clip_path.name} ({clip_path.stat().st_size / 1e6:.1f} MB) ...")
-        media = client.upload(clip_path)
         caption = clip_caption(item, caption_template)
         if item["file"].endswith("_vertical.mp4") and "#shorts" not in caption.lower():
             caption = f"{caption}\n\n#Shorts"
         title = ai_title(item) or clip_title(item, i)
-        when = t0 + dt.timedelta(hours=interval_hours * i) if mode == "schedule" else dt.datetime.now(dt.timezone.utc)
-
-        posts = []
-        for cid in wanted:
-            ident = channels[cid]["identifier"]
-            settings = default_settings(ident, title)
-            settings.update(overrides.get(ident, {}))
-            posts.append(
-                {
-                    "integration": {"id": cid},
-                    "value": [{"content": caption, "image": [{"id": media["id"], "path": media["path"]}]}],
-                    "settings": settings,
-                }
-            )
-        body = {
-            "type": mode,
-            "shortLink": False,
-            "date": when.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-            "tags": [],
-            "posts": posts,
-        }
-        res = client.create_post(body)
-        log(f"{mode} created for {len(wanted)} channel(s), scheduled for {body['date']}: {json.dumps(res)[:200]}")
+        if mode == "schedule":
+            when = t0 + dt.timedelta(hours=interval_hours * i)
+            for cid in wanted:
+                entries.append({
+                    "id": uuid.uuid4().hex[:12], "video_id": video_id, "file": item["file"], "channel_id": cid,
+                    "title": title, "caption": caption, "visibility": env("POSTIZ_YT_VISIBILITY") or None,
+                    "due": when.isoformat(), "state": "waiting", "created": _now().isoformat(),
+                })
+            log(f"queued: {title} -> {when.astimezone().strftime('%a %d %b %H:%M')}")
+        else:
+            _publish(client, channels, wanted, clip_path, title, caption, mode, _now())
+    if entries:
+        with queue_lock():
+            q = load_queue()
+            q.extend(entries)
+            save_queue(q)
+        log(f"{len(entries)} Shorts queued; Clipdeck posts each one at its time (keep Clipdeck running)")
 
 
 # --------------------------------------------------------------------------- CLI
@@ -549,6 +743,8 @@ def main() -> None:
     sr = sub.add_parser("run"); sr.add_argument("url"); sr.add_argument("--cookies-from-browser")
     add_clip_args(sr); add_post_args(sr)
     sub.add_parser("channels")
+    sub.add_parser("send-due", help="post queued Shorts whose time has come (Clipdeck does this every minute)")
+    sub.add_parser("queue", help="list queued Shorts")
 
     a = p.parse_args()
     split = lambda s: [x.strip() for x in s.split(",") if x.strip()]
@@ -559,6 +755,14 @@ def main() -> None:
             raise SystemExit("POSTIZ_API_KEY is not set")
         for c in Postiz(env("POSTIZ_URL", "http://localhost:4007/api"), key).integrations():
             print(f"{c['id']}  {c['identifier']:<14} {c.get('name')}{'  (disabled)' if c.get('disabled') else ''}")
+        return
+
+    if a.cmd == "send-due":
+        print(send_due())
+        return
+    if a.cmd == "queue":
+        for e in sorted(load_queue(), key=lambda e: e["due"]):
+            print(f"{e['state']:<8} {_utc(e['due']).astimezone():%a %d %b %H:%M}  {e['channel_id']}  {e['title']}")
         return
 
     if a.cmd in ("download", "run"):

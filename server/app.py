@@ -8,6 +8,7 @@ Start:  python -m uvicorn app:app --app-dir server --host 127.0.0.1 --port 8800
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -253,7 +254,7 @@ def execute(job: dict, lane: dict) -> None:
              "--interval-hours", str(lane["interval_hours"]), "--caption", lane["caption"]],
             {"POSTIZ_YT_VISIBILITY": lane["visibility"]},
         )
-        label = {"draft": "queued as drafts", "schedule": "scheduled", "now": "published"}[lane["mode"]]
+        label = {"draft": "queued as drafts", "schedule": "queued", "now": "published"}[lane["mode"]]
         set_stage(job, "post", "done", f"{len(manifest)} {label}")
         set_stage(job, "ch", "done", {"draft": "Draft saved", "schedule": "Scheduled", "now": "Posted"}[lane["mode"]])
         with lock:
@@ -297,6 +298,7 @@ def lane_view(ln: dict, chans: dict[str, dict]) -> dict:
     ch = chans.get(ln["channel_id"])
     mine = [j for j in jobs if j["lane_id"] == ln["id"]]
     return {**ln, "channel": ch, "job": mine[-1] if mine else None,
+            "queue": pl.queue_summary(ln["channel_id"]) if ln["channel_id"] else None,
             "totals": {"jobs": len(mine), "clips": sum(len(j["clips"]) for j in mine if j["status"] == "done")}}
 
 
@@ -400,5 +402,74 @@ def clip_file(video_id: str, name: str):
         raise HTTPException(404, "not found")
     return FileResponse(p, media_type="video/mp4")
 
+
+
+# --------------------------------------------------------------------------- queue sender
+# Every minute: post queued Shorts whose time has come (pipeline.send_due spaces catch-up posts
+# 30 minutes apart). After a laptop sleeps or restarts this picks up where it left off. If the
+# publisher stays unreachable, start Docker Desktop / the publisher containers again.
+_LAD = Path(os.environ.get("LOCALAPPDATA", ""))
+DOCKER = _LAD / "Programs" / "DockerDesktop" / "resources" / "bin" / "docker.exe"
+DOCKER_APP = _LAD / "Programs" / "DockerDesktop" / "Docker Desktop.exe"
+sender: dict = {"last": None, "offline_since": None, "kicked": 0.0}
+SENDER_LOG = LOGS / "sender.log"
+
+
+def _slog(msg: str) -> None:
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    print(f"[queue] {msg}", flush=True)
+    try:
+        with SENDER_LOG.open("a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        if SENDER_LOG.stat().st_size > 512_000:
+            SENDER_LOG.write_text(SENDER_LOG.read_text(encoding="utf-8", errors="replace")[-200_000:], encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _docker(*args: str, timeout: int = 60) -> bool:
+    exe = str(DOCKER) if DOCKER.exists() else "docker"
+    try:
+        r = subprocess.run([exe, *args], capture_output=True, timeout=timeout, cwd=str(ROOT / "postiz"),
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return r.returncode == 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _revive_publisher() -> None:
+    if time.time() - sender["kicked"] < 600:
+        return
+    sender["kicked"] = time.time()
+    if not _docker("info", timeout=30):
+        if DOCKER_APP.exists():
+            _slog("Docker is not running; starting Docker Desktop")
+            subprocess.Popen([str(DOCKER_APP)])
+    else:
+        _slog("publisher not answering; starting its containers")
+        _docker("compose", "up", "-d", timeout=300)
+
+
+def sender_loop() -> None:
+    time.sleep(10)
+    while True:
+        try:
+            res = pl.send_due()
+        except BaseException as e:  # noqa: BLE001 - never let the loop die
+            res = "error"
+            _slog(f"send failed: {str(e)[:300]}")
+        if res in ("sent", "offline") or res != sender["last"]:
+            _slog(f"check: {res}")
+        sender["last"] = res
+        if res == "offline":
+            sender["offline_since"] = sender["offline_since"] or time.time()
+            if time.time() - sender["offline_since"] > 120:
+                _revive_publisher()
+        else:
+            sender["offline_since"] = None
+        time.sleep(60)
+
+
+threading.Thread(target=sender_loop, name="queue-sender", daemon=True).start()
 
 app.mount("/", StaticFiles(directory=str(UI_DIR), html=True), name="ui")

@@ -9,6 +9,7 @@ quit Docker Desktop (tray icon -> Quit), wait 10 seconds, then double-click `Cli
 |---|---|
 | Why a lane failed | Click **Log** on that lane in Clipdeck |
 | Full job logs | `data\logs\<job id>.log` |
+| Scheduled Shorts (sent, waiting, failed) | `data\logs\sender.log`, or PowerShell: `.venv\Scripts\python.exe pipeline\pipeline.py queue` |
 | App window messages | The black Clipdeck window |
 | Publisher service logs | PowerShell: `docker logs postiz --tail 50` |
 | Which services are running | PowerShell: `docker ps -a` (all 7 should say "Up") |
@@ -72,3 +73,14 @@ Only this component should be updated this way. Leave the others at their tested
 | Channels disconnect about once a week | The consent screen is still in Testing. Set it to **In production** (SETUP-YOUTUBE.md, step 8), then reconnect. |
 | Uploads are always **private** | Unaudited API projects can only upload private videos. Make them public in YouTube Studio, or apply for the YouTube API audit. |
 | "quotaExceeded" | Daily API limit reached (about 6 uploads). Wait until the next day (resets at midnight Pacific time) or request more quota in Google Cloud. |
+
+## Scheduled Shorts
+
+| Problem | Fix |
+|---|---|
+| Shorts did not go out while the laptop was asleep | Expected: nothing can post while it sleeps. When it wakes, the first missed Short goes out within a minute or two, then one every 30 minutes. |
+| Lane says "N Shorts waiting · next ... (posting soon)" for a long time | Clipdeck is waiting for the publisher. Check the pill says **Publisher · 1 channel**; Clipdeck restarts Docker on its own after 2 minutes. Look in `data\logs\sender.log`. |
+| Lane says "1 failed: ..." | It tried 3 times and gave up on that Short. The message says why (for example the channel needs reconnecting in the publisher). Fix that; the other Shorts keep going. |
+| Change the catch-up gap | Add `QUEUE_GAP_MINUTES=45` (any number) to `pipeline\.env` and restart Clipdeck. |
+| Clipdeck does not start at sign-in | Run `powershell -ExecutionPolicy Bypass -File .\autostart.ps1` once. Check Task Manager > Startup apps does not have it disabled. |
+

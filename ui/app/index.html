@@ -46,6 +46,7 @@
   .who b{font-size:13px;line-height:1.15;display:block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .who small{display:block;color:var(--muted);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
   .cfg{font-size:10.5px;color:var(--muted)}
+  .cfg.q{color:#7fe0c2}
   .url{width:100%;background:rgba(5,8,18,.8);border:1px solid var(--line);border-radius:8px;padding:6px 9px;color:var(--text);font-size:11px}
   .url:focus{outline:none;border-color:var(--cyan)}
   .btns{display:flex;gap:6px;flex-wrap:wrap}
@@ -143,8 +144,8 @@ function buildRow(L){
   r.cfgBtn=h('button',{'class':'sm ghost',text:'Settings'});
   r.clipsBtn=h('button',{'class':'sm ghost',text:'Clips',style:'display:none'});
   r.logBtn=h('button',{'class':'sm ghost',text:'Log',style:'display:none'});
-  r.av=h('div',{'class':'av'});r.nm=h('b');r.pl=h('small');r.cfg=h('div',{'class':'cfg'});
-  var meta=h('div',{'class':'meta'},[h('div',{'class':'who'},[r.av,h('div',{},[r.nm,r.pl])]),r.cfg,r.url,h('div',{'class':'btns'},[r.run,r.cancel,r.cfgBtn,r.clipsBtn,r.logBtn])]);
+  r.av=h('div',{'class':'av'});r.nm=h('b');r.pl=h('small');r.cfg=h('div',{'class':'cfg'});r.q=h('div',{'class':'cfg q'});
+  var meta=h('div',{'class':'meta'},[h('div',{'class':'who'},[r.av,h('div',{},[r.nm,r.pl])]),r.cfg,r.q,r.url,h('div',{'class':'btns'},[r.run,r.cancel,r.cfgBtn,r.clipsBtn,r.logBtn])]);
   var row=h('div',{'class':'row'});
   STAGES.forEach(function(s){
     var n={box:h('div',{'class':'node'}),h:h('h3',{text:s.t}),p:h('p',{text:s.s}),bar:h('i')};
@@ -173,6 +174,10 @@ function paintRow(r,L){
   var clipsOnly=!L.channel_id;
   r.pl.textContent=clipsOnly?'Clips only (not posting)':L.channel?(platName(L.channel.identifier)+' · '+L.channel.name):'Channel no longer connected';
   r.cfg.textContent=L.max_clips+' clips, '+L.min_seconds+'-'+L.max_seconds+'s'+(L.vertical?', vertical':'')+(clipsOnly?'':', '+L.mode+(L.channel&&L.channel.identifier.indexOf('youtube')===0?', '+L.visibility:''));
+  var Q=L.queue,qt='';
+  if(Q&&Q.waiting){var nx=new Date(Q.next);qt=Q.waiting+(Q.waiting>1?' Shorts':' Short')+' waiting · next '+nx.toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'})+(nx<new Date()?' (posting soon)':'');}
+  if(Q&&Q.failed)qt+=(qt?' · ':'')+Q.failed+' failed: '+(Q.last_error||'see Log');
+  r.q.textContent=qt;r.q.style.display=qt?'':'none';r.q.title=Q&&Q.next_title?'Next: '+Q.next_title:'';
   r.run.disabled=!!busy||(!clipsOnly&&!L.channel);r.run.textContent=job&&!busy?'Run again':'Run lane';
   r.cancel.style.display=busy?'':'none';r.clipsBtn.style.display=job&&job.clips&&job.clips.length?'':'none';r.logBtn.style.display=job?'':'none';
   r.url.disabled=!!busy;

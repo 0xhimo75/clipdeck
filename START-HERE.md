@@ -53,7 +53,7 @@ changes in the speech, so music videos, cartoons and silent gameplay give few or
 | Min / max seconds | Clip length range | 15 to 60 for Shorts |
 | Transcription quality | Bigger is more accurate, slower, and uses more GPU memory | `small` (`medium` may run out of memory on a 4 GB GPU) |
 | Vertical | Crops clips to 9:16 for Shorts, Reels and TikTok. Needs a HuggingFace token | off until set up |
-| Mode | `draft` waits for you; `schedule` spaces posts out; `now` posts immediately | `draft` |
+| Mode | `draft` waits for you; `schedule` spaces posts out (Clipdeck holds them and posts each one at its time); `now` posts immediately | `draft` |
 | Interval hours | Gap between scheduled posts | 24 |
 | Visibility | YouTube private, unlisted or public | `private` |
 | Caption | Text for the post. `{snippet}` = the start of the clip's transcript (up to 180 characters), `{source_title}` = original video title, `{source_url}` = original link | `{snippet}` |
@@ -104,3 +104,16 @@ Safe to delete when you need space: `downloads\`, `clips\` (after posting) and `
 1. Check **TROUBLESHOOTING.md**.
 2. Click **Log** on the red lane and read the last lines; the error is usually stated there.
 3. To get help from a developer or any AI assistant, give them **ARCHITECTURE.md** and the log text. Remove keys first.
+
+
+## Scheduled Shorts on a laptop
+
+- **Schedule** mode keeps the Shorts in Clipdeck's own queue (`data\queue.json`). The lane shows "N Shorts waiting · next ...".
+- Clipdeck checks every minute and hands each Short to the publisher when its time comes.
+- **Laptop asleep or off when a Short was due?** When you open it again, the first missed Short goes out straight away, then one every 30 minutes per channel, then the normal schedule continues. Nothing is lost.
+- A new video's Shorts line up after the ones already waiting on that channel.
+- **Start at sign-in:** `autostart.ps1` puts a shortcut in Windows' Startup folder. Clipdeck then starts by itself as a minimized window in the taskbar. Don't close that window (closing it stops posting).
+  - Turn on: `powershell -ExecutionPolicy Bypass -File .\autostart.ps1`
+  - Turn off: `powershell -ExecutionPolicy Bypass -File .\autostart.ps1 -Off`
+- If the publisher stays offline for 2 minutes, Clipdeck starts Docker Desktop (or the publisher's containers) again by itself.
+- See the queue from PowerShell: `.venv\Scripts\python.exe pipeline\pipeline.py queue`
