@@ -369,6 +369,14 @@ def run_lane(lane_id: str, body: RunIn):
     return {"job_id": job["id"]}
 
 
+@app.post("/api/lanes/{lane_id}/retry")
+def retry_lane(lane_id: str):
+    ln = find_lane(lane_id)
+    if not ln["channel_id"]:
+        raise HTTPException(400, "this lane does not post")
+    return {"requeued": pl.retry_failed(ln["channel_id"])}
+
+
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel(job_id: str):
     with lock:

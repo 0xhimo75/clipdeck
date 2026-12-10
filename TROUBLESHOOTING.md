@@ -80,7 +80,7 @@ Only this component should be updated this way. Leave the others at their tested
 |---|---|
 | Shorts did not go out while the laptop was asleep | Expected: nothing can post while it sleeps. When it wakes, the first missed Short goes out within a minute or two, then one every 30 minutes. |
 | Lane says "N Shorts waiting · next ... (posting soon)" for a long time | Clipdeck is waiting for the publisher. Check the pill says **Publisher · 1 channel**; Clipdeck restarts Docker on its own after 2 minutes. Look in `data\logs\sender.log`. |
-| Lane says "1 failed: ..." | It tried 3 times and gave up on that Short. The message says why (for example the channel needs reconnecting in the publisher). Fix that; the other Shorts keep going. |
+| Lane says "1 failed: ..." | The message says why. Most common: "the channel needs reconnecting". Open **Manage channels**, click the channel, **Reconnect**, sign in again. Then click **Retry failed** on the lane: the failed Shorts go out again, 30 minutes apart. While the Google app is in *Testing* mode this happens every 7 days; publishing the app (SETUP-YOUTUBE.md step 8) stops it. |
 | Change the catch-up gap | Add `QUEUE_GAP_MINUTES=45` (any number) to `pipeline\.env` and restart Clipdeck. |
 | Clipdeck does not start at sign-in | Run `powershell -ExecutionPolicy Bypass -File .\autostart.ps1` once. Check Task Manager > Startup apps does not have it disabled. |
 

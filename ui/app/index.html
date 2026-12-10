@@ -144,8 +144,9 @@ function buildRow(L){
   r.cfgBtn=h('button',{'class':'sm ghost',text:'Settings'});
   r.clipsBtn=h('button',{'class':'sm ghost',text:'Clips',style:'display:none'});
   r.logBtn=h('button',{'class':'sm ghost',text:'Log',style:'display:none'});
+  r.retryBtn=h('button',{'class':'sm',text:'Retry failed',style:'display:none',title:'Send the failed Shorts again, 30 minutes apart'});
   r.av=h('div',{'class':'av'});r.nm=h('b');r.pl=h('small');r.cfg=h('div',{'class':'cfg'});r.q=h('div',{'class':'cfg q'});
-  var meta=h('div',{'class':'meta'},[h('div',{'class':'who'},[r.av,h('div',{},[r.nm,r.pl])]),r.cfg,r.q,r.url,h('div',{'class':'btns'},[r.run,r.cancel,r.cfgBtn,r.clipsBtn,r.logBtn])]);
+  var meta=h('div',{'class':'meta'},[h('div',{'class':'who'},[r.av,h('div',{},[r.nm,r.pl])]),r.cfg,r.q,r.url,h('div',{'class':'btns'},[r.run,r.cancel,r.cfgBtn,r.clipsBtn,r.logBtn,r.retryBtn])]);
   var row=h('div',{'class':'row'});
   STAGES.forEach(function(s){
     var n={box:h('div',{'class':'node'}),h:h('h3',{text:s.t}),p:h('p',{text:s.s}),bar:h('i')};
@@ -165,6 +166,7 @@ function buildRow(L){
   r.cfgBtn.addEventListener('click',function(){openEdit(r.L);});
   r.clipsBtn.addEventListener('click',function(){openClips(r.L);});
   r.logBtn.addEventListener('click',function(){openLog(r.L);});
+  r.retryBtn.addEventListener('click',function(){r.retryBtn.disabled=true;api('POST','/api/lanes/'+r.L.id+'/retry',{}).then(function(){r.retryBtn.disabled=false;},function(){r.retryBtn.disabled=false;});});
   box.insertBefore(r.el,addRow);
   return r;
 }
@@ -177,7 +179,7 @@ function paintRow(r,L){
   var Q=L.queue,qt='';
   if(Q&&Q.waiting){var nx=new Date(Q.next);qt=Q.waiting+(Q.waiting>1?' Shorts':' Short')+' waiting · next '+nx.toLocaleString([], {weekday:'short',hour:'2-digit',minute:'2-digit'})+(nx<new Date()?' (posting soon)':'');}
   if(Q&&Q.failed)qt+=(qt?' · ':'')+Q.failed+' failed: '+(Q.last_error||'see Log');
-  r.q.textContent=qt;r.q.style.display=qt?'':'none';r.q.title=Q&&Q.next_title?'Next: '+Q.next_title:'';
+  r.q.textContent=qt;r.q.style.display=qt?'':'none';r.retryBtn.style.display=Q&&Q.failed?'':'none';r.q.title=Q&&Q.next_title?'Next: '+Q.next_title:'';
   r.run.disabled=!!busy||(!clipsOnly&&!L.channel);r.run.textContent=job&&!busy?'Run again':'Run lane';
   r.cancel.style.display=busy?'':'none';r.clipsBtn.style.display=job&&job.clips&&job.clips.length?'':'none';r.logBtn.style.display=job?'':'none';
   r.url.disabled=!!busy;

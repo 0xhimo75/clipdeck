@@ -340,15 +340,15 @@ class Postiz:
     def create_post(self, body: dict) -> dict:
         return self._check(self.s.post(f"{self.base}/posts", json=body, timeout=60))
 
+    def posts_between(self, start: dt.datetime, end: dt.datetime) -> list[dict]:
+        params = {"startDate": start.isoformat(), "endDate": end.isoformat()}
+        return self._check(self.s.get(f"{self.base}/posts", params=params, timeout=30)).get("posts", [])
+
     def last_queued(self, channel_ids: list[str]) -> dt.datetime | None:
         """Latest publish time of posts still waiting to go out on these channels."""
         now = dt.datetime.now(dt.timezone.utc)
-        params = {
-            "startDate": (now - dt.timedelta(days=2)).isoformat(),
-            "endDate": (now + dt.timedelta(days=730)).isoformat(),
-        }
         try:
-            posts = self._check(self.s.get(f"{self.base}/posts", params=params, timeout=30)).get("posts", [])
+            posts = self.posts_between(now - dt.timedelta(days=2), now + dt.timedelta(days=730))
         except (SystemExit, Exception):
             return None
         times = [
@@ -552,6 +552,77 @@ def save_queue(q: list[dict]) -> None:
     tmp.replace(QUEUE_FILE)
 
 
+_FRIENDLY = [
+    (re.compile(r"refresh|reconnect|invalid_grant|expired|unauthori[sz]ed|401", re.I),
+     "the channel needs reconnecting: open Manage channels, click the channel, then Reconnect"),
+    (re.compile(r"quota", re.I), "YouTube's daily upload limit was reached; click Retry after 1 pm (Pakistan time)"),
+    (re.compile(r"disabled", re.I), "the channel is turned off in the publisher"),
+    (re.compile(r"no longer connected", re.I), "the channel is no longer connected in the publisher"),
+]
+
+
+def friendly_error(text: str | None) -> str:
+    text = (text or "unknown error").strip()
+    for rx, msg in _FRIENDLY:
+        if rx.search(text):
+            return msg
+    return text[:300]
+
+
+def check_handed_over() -> None:
+    """Ask the publisher what became of Shorts handed to it: live on YouTube, or failed (and why)."""
+    q = load_queue()
+    pending = [e for e in q if e["state"] == "posted" and e.get("postiz_id") and not e.get("confirmed")
+               and _now() - _utc(e["posted_at"]) < dt.timedelta(days=2)]
+    if not pending:
+        return
+    import requests
+
+    try:
+        start = min(_utc(e["posted_at"]) for e in pending) - dt.timedelta(days=1)
+        posts = {p["id"]: p for p in _client().posts_between(start, _now() + dt.timedelta(days=1))}
+    except (requests.RequestException, SystemExit, ValueError):
+        return
+    updates = {}
+    for e in pending:
+        post = posts.get(e["postiz_id"])
+        if post and post.get("state") == "PUBLISHED":
+            updates[e["id"]] = ("live", post.get("releaseURL"))
+        elif post and post.get("state") == "ERROR":
+            updates[e["id"]] = ("error", post.get("error"))
+    if not updates:
+        return
+    with queue_lock():
+        q = load_queue()
+        for e in q:
+            u = updates.get(e["id"])
+            if not u or e["state"] != "posted":
+                continue
+            if u[0] == "live":
+                e["confirmed"], e["url"] = True, u[1]
+                log(f"live on YouTube: {e['title']} {u[1] or ''}")
+            else:
+                e["state"], e["error"] = "error", friendly_error(u[1])
+                log(f"the publisher could not post '{e['title']}': {u[1]}")
+        save_queue(q)
+
+
+def retry_failed(channel_id: str) -> int:
+    """Put a channel's failed Shorts back in the queue, to go out from now (30 minutes apart)."""
+    with queue_lock():
+        q = load_queue()
+        n = 0
+        for e in q:
+            if e["channel_id"] == channel_id and e["state"] == "error":
+                e.update(state="waiting", due=_now().isoformat(), attempts=0, error=None)
+                for k in ("posted_at", "postiz_id", "confirmed", "started", "url"):
+                    e.pop(k, None)
+                n += 1
+        if n:
+            save_queue(q)
+    return n
+
+
 def queue_summary(channel_id: str) -> dict:
     q = [e for e in load_queue() if e["channel_id"] == channel_id]
     waiting = sorted((e for e in q if e["state"] in ("waiting", "posting")), key=lambda e: e["due"])
@@ -570,6 +641,7 @@ def send_due(gap_minutes: float = QUEUE_GAP_MINUTES) -> str:
 
     Returns "idle" (nothing due), "sent", "failed", "waiting" (due but held by the gap) or "offline".
     """
+    check_handed_over()
     now = _now()
     gap = dt.timedelta(minutes=gap_minutes)
     picks: list[dict] = []
@@ -608,7 +680,7 @@ def send_due(gap_minutes: float = QUEUE_GAP_MINUTES) -> str:
         channels = {c["id"]: c for c in client.integrations()}
     except (requests.ConnectionError, requests.Timeout, SystemExit) as err:
         log(f"publisher not reachable yet, will retry: {str(err)[:150]}")
-        outcome = {e["id"]: ("waiting", None) for e in picks}
+        outcome = {e["id"]: ("waiting", None, None) for e in picks}
         result = "offline"
     else:
         outcome = {}
@@ -622,17 +694,18 @@ def send_due(gap_minutes: float = QUEUE_GAP_MINUTES) -> str:
                 clip_path = CLIPS / e["video_id"] / e["file"]
                 if not clip_path.exists():
                     raise SystemExit(f"clip file is gone: clips\\{e['video_id']}\\{e['file']}")
-                _publish(client, channels, [e["channel_id"]], clip_path, e["title"], e["caption"], "schedule",
-                         _now(), e.get("visibility"))
-                log(f"posted: {e['title']}")
-                outcome[e["id"]] = ("posted", None)
+                res = _publish(client, channels, [e["channel_id"]], clip_path, e["title"], e["caption"],
+                               "schedule", _now(), e.get("visibility"))
+                pid = res[0].get("postId") if isinstance(res, list) and res and isinstance(res[0], dict) else None
+                log(f"handed to the publisher: {e['title']}")
+                outcome[e["id"]] = ("posted", None, pid)
             except (requests.ConnectionError, requests.Timeout) as err:
                 log(f"publisher dropped the connection, will retry: {str(err)[:150]}")
-                outcome[e["id"]] = ("waiting", None)
+                outcome[e["id"]] = ("waiting", None, None)
                 result = "offline"
             except (Exception, SystemExit) as err:  # noqa: BLE001
                 log(f"could not post '{e['title']}': {str(err)[:300]}")
-                outcome[e["id"]] = ("retry", str(err)[:300])
+                outcome[e["id"]] = ("retry", friendly_error(str(err)), None)
         if result == "sent" and not any(v[0] == "posted" for v in outcome.values()):
             result = "failed"
 
@@ -641,9 +714,9 @@ def send_due(gap_minutes: float = QUEUE_GAP_MINUTES) -> str:
         for e in q:
             if e["id"] not in outcome:
                 continue
-            state, err = outcome[e["id"]]
+            state, err, pid = outcome[e["id"]]
             if state == "posted":
-                e["state"], e["posted_at"], e["error"] = "posted", _now().isoformat(), None
+                e["state"], e["posted_at"], e["error"], e["postiz_id"] = "posted", _now().isoformat(), None, pid
             elif state == "retry":
                 e["attempts"] = e.get("attempts", 0) + 1
                 e["error"] = err
