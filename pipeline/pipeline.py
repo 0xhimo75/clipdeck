@@ -335,6 +335,24 @@ class Postiz:
     def create_post(self, body: dict) -> dict:
         return self._check(self.s.post(f"{self.base}/posts", json=body, timeout=60))
 
+    def last_queued(self, channel_ids: list[str]) -> dt.datetime | None:
+        """Latest publish time of posts still waiting to go out on these channels."""
+        now = dt.datetime.now(dt.timezone.utc)
+        params = {
+            "startDate": (now - dt.timedelta(days=2)).isoformat(),
+            "endDate": (now + dt.timedelta(days=730)).isoformat(),
+        }
+        try:
+            posts = self._check(self.s.get(f"{self.base}/posts", params=params, timeout=30)).get("posts", [])
+        except (SystemExit, Exception):
+            return None
+        times = [
+            dt.datetime.fromisoformat(p["publishDate"].replace("Z", "+00:00"))
+            for p in posts
+            if p.get("state") == "QUEUE" and (p.get("integration") or {}).get("id") in channel_ids
+        ]
+        return max(times) if times else None
+
 
 def ai_title(item: dict) -> str | None:
     """A catchy Shorts title written by Google's Gemini from the clip's transcript.
@@ -466,6 +484,12 @@ def stage_post(
     t0 = dt.datetime.fromisoformat(start.replace("Z", "+00:00")) if start else dt.datetime.now(dt.timezone.utc)
     if t0.tzinfo is None:
         t0 = t0.replace(tzinfo=dt.timezone.utc)
+    if mode == "schedule" and not start:
+        # Line up after Shorts already waiting on these channels instead of overlapping them.
+        last = client.last_queued(wanted)
+        if last and last + dt.timedelta(hours=interval_hours) > t0:
+            t0 = last + dt.timedelta(hours=interval_hours)
+            log(f"channel already has posts queued until {last.isoformat()}; new ones start {t0.isoformat()}")
 
     for i, item in enumerate(manifest):
         clip_path = out_dir / item["file"]
